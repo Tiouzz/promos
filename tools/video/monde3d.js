@@ -795,11 +795,12 @@ const M3D = (() => {
     if (t < GROS_PLAN[0]) { const u = prog(t, TL.marche[0], GROS_PLAN[0]); return [v3(x + .25, y0 + .9, 0), lerp(3.0, 2.7, u), 1190, v3(lerp(.62, .42, u), .1, 1), 34]; }
     if (t < GROS_PLAN[1]) {
       const u = prog(t, GROS_PLAN[0], GROS_PLAN[1]), a = P.a, acc = a.acc || [];
-      let c = [.05, 1.0, 1.25, .52], dir = v3(.62, .04, 1);
+      // haut, veste, robe, ensemble : le visage reste sous les rubans du nom (sinon ils lui barrent les yeux)
+      let c = [.05, 1.2, 1.3, .52], dir = v3(.62, .04, 1);
       if (a.type === "chaussures") { c = [.22, .13, .78, .46]; dir = v3(1, .26, .42); }
       else if (a.type === "bas") c = [.05, .52, 1.3, .55];
-      else if (a.type === "veste") c = [.05, 1.04, 1.2, .55];
-      else if (a.type === "robe" || a.type === "ensemble") c = [.05, .88, 1.8, .55];
+      else if (a.type === "veste") c = [.05, 1.2, 1.35, .55];
+      else if (a.type === "robe" || a.type === "ensemble") c = [.05, 1.0, 1.9, .55];
       else if (a.type === "accessoire") {
         if (acc.includes("sacados")) { c = [-.15, 1.05, 1.15, .55]; dir = v3(-.9, .15, 1); }
         else if (acc.includes("sac")) c = [0, .88, 1.1, .55];

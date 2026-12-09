@@ -38,7 +38,8 @@ pip install playwright pillow
 python3 -m playwright install chromium
 python3 tools/videos.py --racine docs --sortie videos --nombre 5 --style 3d
 ```
-Il faut aussi ffmpeg. Compter environ 3 min par vidéo en 3D (20 s en 2D).
+Il faut aussi ffmpeg. Compter environ 3 min par vidéo en 3D (20 s en 2D). Plusieurs vidéos sont fabriquées en même
+temps (`--paralleles`, 3 par défaut sur une machine à 4 cœurs) : 3 vidéos 3D en 3 min au lieu de 9.
 Polices (dans `tools/video/fonts`, avec leurs licences) : Anton, Inter, Bangers, Press Start 2P (SIL OFL) et Permanent Marker (Apache 2.0).
 Three.js 0.187 (licence MIT) est dans `tools/video/lib/three.min.js`, construit avec
 `npx esbuild lib/three-entree.js --bundle --minify --format=iife --global-name=THREE` à partir du paquet npm `three`.
