@@ -63,4 +63,5 @@ Fin : « ABONNE-TOI », total économisé, « TOUS LES LIENS EN BIO ».
 python3 tools/videos.py --racine docs --sortie videos --format compil
 ```
 Sortie : `compil-AAAA-MM-JJ.mp4` (+ `compil-AAAA-MM-JJ-bruitages.mp4`). Les 1 850 images sont découpées en morceaux
-rendus en même temps (`--paralleles`), puis recollés sans réencodage. Aperçu dans un navigateur : `anim.html?demo&compil`.
+rendus en même temps (`--paralleles`), puis recollés sans réencodage : environ 4 min 30 s sur une machine à 4 cœurs.
+Aperçu dans un navigateur : `anim.html?demo&compil`.

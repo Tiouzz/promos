@@ -48,9 +48,9 @@ const COMPIL = (() => {
     elle: ["WOW, TROP BELLE !", "LA CLASSE !", "ÇA TE VA TROP BIEN", "OH LA LA…", "QUEL STYLE !", "MOI AUSSI J'EN VEUX !"],
     lui:  ["WOW, TROP BEAU !", "LA CLASSE !", "ÇA TE VA TROP BIEN", "OH LA LA…", "QUEL STYLE !", "MOI AUSSI J'EN VEUX !"],
   };
-  const T_QUEST = ["C'EST COMBIEN ?", "ÇA COÛTE COMBIEN ?", "T'AS PAYÉ COMBIEN ?", "C'EST CHER ?"];
-  const T_REP = ["DEVINE…", "ACCROCHE-TOI…", "TIENS-TOI BIEN…", "TU VAS PAS ME CROIRE…"];
-  const T_LIEN = ["À MOI !", "BOUGE, C'EST MON TOUR !", "ATTENDS, J'AI MIEUX !", "REGARDE ÇA…"];
+  const T_QUEST = ["C'EST COMBIEN ?", "ÇA COÛTE COMBIEN ?", "T'AS PAYÉ COMBIEN ?", "C'EST CHER ?", "ET LE PRIX ?", "ÇA VAUT COMBIEN ?"];
+  const T_REP = ["DEVINE…", "ACCROCHE-TOI…", "TIENS-TOI BIEN…", "TU VAS PAS ME CROIRE…", "PRESQUE RIEN…", "PRIX CASSÉ…"];
+  const T_LIEN = ["À MOI !", "BOUGE, C'EST MON TOUR !", "ATTENDS, J'AI MIEUX !", "REGARDE ÇA…", "ET ÇA, ALORS ?"];
   const GESTES = [["applaudit", "applaudit"], ["surpris", "surpris"], ["pointe", "hanche"]];
   const T_ENCORE = ["ET C'EST PAS FINI !", "ATTENDS LA SUITE…", "J'EN AI UNE AUTRE !"];
   const ACCROCHES = [
