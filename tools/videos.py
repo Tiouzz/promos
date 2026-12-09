@@ -2,9 +2,11 @@
 """Vidéos 2D des promos du jour : MP4 vertical 1080x1920, 30 i/s, sans son.
 
 Usage : python3 tools/videos.py --racine docs --sortie <dossier> [--nombre 5] [--ids lk-1,dl-2] [--jour AAAA-MM-JJ]
+                                 [--style flat|cartoon|croquis|pixel] [--variante lancer|montrer] [--son les2|musique|bruitages]
 
 L'animation est dessinée par tools/video/anim.html (canvas) dans un Chromium piloté par
-Playwright, image par image, puis encodée par ffmpeg. Tout tourne en local, sans service payant.
+Playwright, image par image, puis encodée par ffmpeg. La bande son (bruitages, et musique en option)
+est synthétisée par la même page (Web Audio). Tout tourne en local, sans service payant.
 Nécessite : pip install playwright, un Chromium (ou Chrome : VIDEO_CHROME=chrome) et ffmpeg.
 """
 import argparse
@@ -79,6 +81,10 @@ def main():
     ap.add_argument("--nombre", type=int, default=5)
     ap.add_argument("--ids", default="")
     ap.add_argument("--qualite", type=int, default=21, help="CRF x264 (plus petit = meilleur)")
+    ap.add_argument("--style", default="cartoon", choices=["flat", "cartoon", "croquis", "pixel"])
+    ap.add_argument("--variante", default="", help="lancer ou montrer (vide = en alternance)")
+    ap.add_argument("--son", default="les2", choices=["les2", "musique", "bruitages", "aucun"],
+                    help="les2 : une vidéo avec musique + une avec seulement les bruitages")
     a = ap.parse_args()
 
     racine = os.path.abspath(a.racine)
@@ -103,13 +109,15 @@ def main():
                 "ancien_prix": p.get("ancien_prix"), "remise_pct": p.get("remise_pct"),
                 "code": p.get("code") or "", "jour": jour,
                 "image": image_data_url(racine, jour, donnees.get("grille", {"colonnes": 6}), p),
+                "style": a.style, "variante": a.variante or ("lancer" if n % 2 else "montrer"),
             })
             nom = f"{n:02d}-{slug(p['titre'])}.mp4"
             chemin = os.path.join(a.sortie, nom)
+            muet = chemin if a.son == "aucun" else chemin + ".muet.mp4"
             ff = subprocess.Popen(
                 ["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(info["fps"]),
                  "-c:v", "mjpeg", "-i", "-", "-c:v", "libx264", "-preset", "medium", "-crf", str(a.qualite),
-                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", chemin],
+                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", muet],
                 stdin=subprocess.PIPE)
             for i in range(info["images"]):
                 url = page.evaluate("i => frame(i)", i)
@@ -118,7 +126,21 @@ def main():
             if ff.wait() != 0:
                 warn(f"ffmpeg a échoué pour {p['id']}")
                 continue
-            faites.append({"id": p["id"], "fichier": nom, "analyse": info["analyse"]})
+            fichiers = {}
+            pistes = {"les2": [("musique", True, nom), ("bruitages", False, nom.replace(".mp4", "-bruitages.mp4"))],
+                      "musique": [("musique", True, nom)], "bruitages": [("bruitages", False, nom)], "aucun": []}[a.son]
+            for cle, avec_musique, fichier in pistes:
+                wav = chemin + ".wav"
+                with open(wav, "wb") as f:
+                    f.write(base64.b64decode(page.evaluate("m => audio(m)", avec_musique)))
+                ok = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", muet, "-i", wav, "-c:v", "copy", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "44100", "-c:a", "aac",
+                                     "-b:a", "160k", "-shortest", "-movflags", "+faststart", os.path.join(a.sortie, fichier)]).returncode == 0
+                os.remove(wav)
+                if ok:
+                    fichiers[cle] = fichier
+            if a.son != "aucun":
+                os.remove(muet)
+            faites.append({"id": p["id"], "fichier": nom, "fichiers": fichiers, "analyse": info["analyse"]})
             print(f"{nom} ({info['analyse']['type']}, {info['analyse']['couleur']}) en {time.time() - debut:.0f} s", file=sys.stderr)
         navigateur.close()
 
