@@ -43,3 +43,24 @@ temps (`--paralleles`, 3 par défaut sur une machine à 4 cœurs) : 3 vidéos 3D
 Polices (dans `tools/video/fonts`, avec leurs licences) : Anton, Inter, Bangers, Press Start 2P (SIL OFL) et Permanent Marker (Apache 2.0).
 Three.js 0.187 (licence MIT) est dans `tools/video/lib/three.min.js`, construit avec
 `npx esbuild lib/three-entree.js --bundle --minify --format=iife --global-name=THREE` à partir du paquet npm `three`.
+
+### Compilation du jour avec le duo signature (`--format compil`)
+Une seule vidéo d'**au moins 1 minute** avec plusieurs promos (5 par défaut, choisies variées : pas plus de 2 du même
+type ni de la même marque), présentée par deux personnages toujours les mêmes, pour qu'on reconnaisse le compte au premier coup d'œil :
+- **elle** : peau brun foncé, carré rose à frange festonnée et gros chignon avec chouchou jaune, boucles d'oreilles en forme d'étiquette de prix ;
+- **lui** : peau claire à taches de rousseur, mèche bleue en vague, lunettes rondes jaunes, une boucle étiquette ;
+- style « affiche imprimée » (`--style` est ignoré) : ombres en trame de points, contours prune, couleurs franches.
+
+Déroulé (61,6 s pour 5 promos) : accroche de 3,6 s (« LES 5 MEILLEURES PROMOS DU JOUR », les produits en éventail,
+la n°1 cachée, « LA N°1 EST À -62 % ! » (sa vraie remise), « RESTE JUSQU'À LA FIN ! »), puis un compte à rebours de la n°5 à la n°1
+(la plus grosse remise). Chaque produit : un rideau de cabine d'essayage s'ouvre (« N°4 »), entrée en tournant,
+en défilant ou en sautant dans un nouveau décor, réaction de l'autre (« LA CLASSE ! »), gros plan, « C'EST COMBIEN ? »,
+le vrai produit lancé ou montré, prix barré, « 40 € D'ÉCONOMIE » qui file dans le compteur, puis le suivant
+s'avance (« ATTENDS, J'AI MIEUX ! ») et le rideau se ferme. Une barre de progression et le compteur « ÉCO » restent en haut.
+Fin : « ABONNE-TOI », total économisé, « TOUS LES LIENS EN BIO ».
+
+```
+python3 tools/videos.py --racine docs --sortie videos --format compil
+```
+Sortie : `compil-AAAA-MM-JJ.mp4` (+ `compil-AAAA-MM-JJ-bruitages.mp4`). Les 1 850 images sont découpées en morceaux
+rendus en même temps (`--paralleles`), puis recollés sans réencodage. Aperçu dans un navigateur : `anim.html?demo&compil`.

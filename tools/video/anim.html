@@ -61,6 +61,9 @@ const STYLES = {
   // styles 3D : le décor et le personnage sont rendus par monde3d.js (Three.js), les textes restent ceux d'ici
   "3d":      { nom: "3D", trois: true, contour: 0, encre: "#17151c", trembl: 0, tete: 1, jambes: 1, ep: 1, yeux: "point", pixel: 0, papier: false,
                titre: "Anton", accent: "#ff2d55", jaune: "#ffd60a", fondFin: "#16132b", vif: .08 },
+  // style signature : le duo (elle aux cheveux roses, lui aux cheveux bleus), ombres en points d'imprimerie
+  pop:       { nom: "Signature", trois: true, pop: true, contour: 6, encre: "#2b1740", trembl: 0, tete: 1, jambes: 1, ep: 1, yeux: "grands", pixel: 0, papier: false,
+               titre: "Bangers", accent: "#ff2d6f", jaune: "#ffd60a", fondFin: "#2b1740", vif: .18 },
   "3d-toon": { nom: "3D cartoon", trois: true, toon: true, contour: 6, encre: "#17151c", trembl: 0, tete: 1, jambes: 1, ep: 1, yeux: "grands", pixel: 0, papier: false,
                titre: "Bangers", accent: "#ff2d55", jaune: "#ffd60a", fondFin: "#2b1d5c", vif: .22 },
 };
@@ -863,7 +866,7 @@ function secousse(t, t0, force = 22) { const u = t - t0; if (u < 0 || u > .35) r
 
 /* ============================================================ montage */
 const TL = { accroche: [0, 1.9], marche: [1.9, 5.3], action: [5.3, 6.75], prix: [6.75, 10.3], fin: [10.3, 12.3] };
-const DUREE = 12.3;
+let DUREE = 12.3, COMPIL_ON = false;            // la compil (plusieurs promos) a sa propre durée
 const GROS_PLAN = [3.55, 4.6], ARRET = [4.7, 5.0], PIVOT = 5.0;
 const CARTE = { x: 540, y: 720, w: 700, h: 640 };   // position de la photo dans l'écran du prix
 let CUES = [];
@@ -887,6 +890,7 @@ const FOCUS = { chaussures: [40, -40, 2.1, 1.15], bas: [20, -250, 1.45, 1.05], h
                 ensemble: [30, -430, 1.15, 1.05], robe: [20, -420, 1.25, 1.05], accessoire: [30, -760, 1.9, .95] };
 
 function draw(t) {
+  if (COMPIL_ON) return COMPIL.draw(t);
   g.setTransform(1, 0, 0, 1, 0, 0); NUM = 0; BOIL = Math.floor(t * 8);
   const nom = Object.keys(TL).find(k => t >= TL[k][0] && t < TL[k][1]) || "fin";
   ({ accroche, marche, action, prix, fin })[nom](t - TL[nom][0], t);
@@ -1016,8 +1020,9 @@ function fondPrix(lt) {
     g.save(); g.globalAlpha = .22; g.fillStyle = ST.accent; g.fill(chemin(ellPts(540, 1250, 430, 220, 14))); g.globalAlpha = .14; g.fill(chemin(ellPts(560, 720, 470, 420, 14))); g.restore();
     return;
   }
-  g.fillStyle = shade(ST.accent, -.25); g.fillRect(0, 0, W, H);
-  g.save(); g.translate(540, 760); g.rotate(lt * .25); g.fillStyle = ST.accent;
+  const fond = (P && P.fond) || ST.accent;
+  g.fillStyle = shade(fond, -.25); g.fillRect(0, 0, W, H);
+  g.save(); g.translate(540, 760); g.rotate(lt * .25); g.fillStyle = fond;
   for (let i = 0; i < 14; i++) { g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 2400, i * 2 * Math.PI / 14, (i + .5) * 2 * Math.PI / 14); g.fill(); }
   g.restore();
 }
@@ -1169,15 +1174,27 @@ window.audio = async function (avecMusique = true) {
   const sr = 44100, c = new OfflineAudioContext(2, Math.ceil(DUREE * sr), sr);
   const comp = c.createDynamicsCompressor(); comp.threshold.value = -12; comp.ratio.value = 4; comp.attack.value = .003; comp.release.value = .15;
   const maitre = c.createGain(); maitre.gain.value = .95; relie(comp, maitre, c.destination);
-  for (const [t, nom, ...args] of CUES) SONS[nom](c, comp, t, ...args);
-  if (avecMusique) musique(c, comp, 0, TL.marche[0], DUREE);
+  for (const [t, nom, ...args] of (COMPIL_ON ? COMPIL.cues() : CUES)) SONS[nom](c, comp, t, ...args);
+  if (avecMusique) musique(c, comp, 0, COMPIL_ON ? .3 : TL.marche[0], DUREE);
   return enWav(await c.startRendering());
 };
 
 /* ============================================================ interface pour le script */
 const charge = src => new Promise((ok, ko) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => ko(new Error("chargement " + src)); document.head.appendChild(s); });
+const decode = async src => { if (!src) return null; const i = new Image(); i.src = src; try { await i.decode(); return i; } catch (e) { return null; } };
 window.setup = async function (d) {
-  await Promise.all(["100px Anton", "800 50px Inter", "500 50px Inter", "900 50px Inter", "100px Bangers", "100px Marker", "40px Pixel"].map(f => document.fonts.load(f)));
+  await Promise.all(["100px Anton", "800 50px Inter", "600 50px Inter", "500 50px Inter", "900 50px Inter", "100px Bangers", "100px Marker", "40px Pixel"].map(f => document.fonts.load(f)));
+  if (d.format === "compil") {
+    // plusieurs promos dans une vidéo d'au moins une minute, avec le duo signature
+    d.style = "pop";
+    if (typeof THREE === "undefined") { await charge("lib/three.min.js"); await charge("monde3d.js"); }
+    if (typeof COMPIL === "undefined") await charge("compil.js");
+    const imgs = await Promise.all(d.promos.map(p => decode(p.image)));
+    appliqueStyle("pop"); M3D.kit.prepareRendu();
+    const info = COMPIL.preparer(d, imgs);
+    COMPIL_ON = true; DUREE = info.duree;
+    return { images: Math.round(DUREE * FPS), fps: FPS, analyse: { ...info, style: ST.nom } };
+  }
   const trois = (STYLES[d.style] || {}).trois;
   if (trois && typeof THREE === "undefined") { await charge("lib/three.min.js"); await charge("monde3d.js"); }
   let img = null;
@@ -1190,7 +1207,12 @@ window.setup = async function (d) {
 window.frame = function (i, q = .92) { draw(i / FPS); return cv.toDataURL("image/jpeg", q); };
 window.dessine = t => draw(t);
 
-if (/demo/.test(location.search)) {
+if (/demo/.test(location.search) && /compil/.test(location.search)) {
+  const fausse = (c1, c2) => { const c = document.createElement("canvas"); c.width = c.height = 400; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 400, 400); x.fillStyle = c1; x.beginPath(); x.roundRect(80, 60, 240, 280, 40); x.fill(); x.fillStyle = c2; x.fillRect(80, 180, 240, 30); return c.toDataURL(); };
+  const promos = [["Pull Lacoste en coton", "Lacoste", 69.95, 110, "#2b4f8a"], ["Baskets New Balance 471", "New Balance", 42, 100, "#222"], ["Veste Jack & Jones", "Jack & Jones", 35, 70, "#8a6a4a"], ["Robe midi fleurie", "Mango", 19.99, 49.99, "#c2185b"], ["Bonnet et écharpe Calvin Klein", "Calvin Klein", 19, 50, "#ddd"]]
+    .map(([titre, marque, prix, ancien_prix, c]) => ({ titre, marque, prix, ancien_prix, remise_pct: Math.round(100 - prix / ancien_prix * 100), code: "", image: fausse(c, "#fff") }));
+  setup({ format: "compil", jour: "2026-12-09", promos }).then(() => { const t0 = performance.now(); const boucle = () => { draw(((performance.now() - t0) / 1000) % DUREE); requestAnimationFrame(boucle); }; boucle(); });
+} else if (/demo/.test(location.search)) {
   const q = new URLSearchParams(location.search);
   const c = document.createElement("canvas"); c.width = c.height = 400; const x = c.getContext("2d");
   x.fillStyle = "#fff"; x.fillRect(0, 0, 400, 400); x.fillStyle = "#2b4f8a"; x.beginPath(); x.roundRect(80, 60, 240, 280, 40); x.fill();

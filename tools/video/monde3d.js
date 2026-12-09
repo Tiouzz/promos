@@ -8,6 +8,7 @@ const M3D = (() => {
   let R = null, S = null, CAM = null, soleil = null, hemi = null, ciel = null;
   let perso = null, carte3d = null, voile = null, cfg = null, anim = [], TOON = false, GRAD = null, contourMat = null;
   let CW = 0, CH = 0, VIGNETTE = null;                       // taille (px) de la texture de la carte produit, marges comprises
+  let POP = false, TRAME = false, SPOTS = null, FOCUS3 = null, persos = [];   // style « pop » (trame), plans à plusieurs personnages
   const MARGE = 80;
   const v3 = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 
@@ -17,10 +18,31 @@ const M3D = (() => {
     if (o.map) base.map = o.map;
     if (o.basic) return new T.MeshBasicMaterial({ ...base, fog: o.fog ?? true, depthWrite: o.depthWrite ?? true, toneMapped: o.toneMapped ?? true });
     const em = o.emissive ? { emissive: new T.Color(o.emissive), emissiveIntensity: o.emissiveInt ?? 1, emissiveMap: o.emissiveMap || null } : {};
+    if (POP) { const m = new T.MeshToonMaterial({ ...base, ...em, gradientMap: TRAME && o.trame !== false ? null : GRAD }); return TRAME && o.trame !== false ? trame(m) : m; }
     if (TOON) return new T.MeshToonMaterial({ ...base, ...em, gradientMap: GRAD });
     if (o.tissu) return new T.MeshPhysicalMaterial({ ...base, roughness: .82, sheen: .6, sheenRoughness: .55, sheenColor: new T.Color("#ffffff").multiplyScalar(.22) });
     return new T.MeshStandardMaterial({ ...base, ...em, roughness: o.rough ?? .7, metalness: o.metal ?? 0 });
   }
+  // trame : les ombres sont faites de points (comme une affiche imprimée), dont la taille suit la lumière
+  const UPOP = { uLit: { value: new T.Color(1, 1, 1) }, uCell: { value: 13 }, uTeinte: { value: new T.Color(.5, .44, .74) } };
+  function trame(m) {
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, UPOP);
+      sh.fragmentShader = sh.fragmentShader
+        .replace("#include <gradientmap_pars_fragment>", "vec3 getGradientIrradiance(vec3 n, vec3 l) { return vec3(smoothstep(-.25, .45, dot(n, l))); }\nuniform vec3 uLit; uniform float uCell; uniform vec3 uTeinte;")
+        .replace("vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;", `
+          vec3 clair = reflectedLight.indirectDiffuse + diffuseColor.rgb * uLit + totalEmissiveRadiance;
+          float la = dot(diffuseColor.rgb * uLit, vec3(.299, .587, .114)) + 1e-4;
+          float om = 1. - clamp(dot(reflectedLight.directDiffuse, vec3(.299, .587, .114)) / la, 0., 1.);
+          vec2 q = mat2(.8660254, .5, -.5, .8660254) * gl_FragCoord.xy / uCell;
+          float d = length(fract(q) - .5), rad = .44 * sqrt(om), aa = .09;
+          float pt = 1. - smoothstep(rad - aa, rad + aa, d);
+          vec3 outgoingLight = mix(clair, clair * uTeinte, pt * smoothstep(.02, .12, om));`);
+    };
+    m.customProgramCacheKey = () => "trame";
+    return m;
+  }
+  function sansTrame(f) { const t = TRAME; TRAME = false; try { return f(); } finally { TRAME = t; } }
   function mesh(geo, m, parent, x = 0, y = 0, z = 0, o = {}) {
     const me = new T.Mesh(geo, m);
     me.position.set(x, y, z);
@@ -119,7 +141,7 @@ const M3D = (() => {
   /* ============================================================ éléments de décor */
   function ecarte(x, z = -2) {                  // pas de poteau ni de tronc juste derrière le personnage dans les plans fixes
     if (z < -7) return x;
-    for (const k of [XF(), XF() + 4.2]) if (Math.abs(x - k) < 1.25) x = k + (x >= k ? 1.25 : -1.25);
+    for (const k of SPOTS || [XF(), XF() + 4.2]) if (Math.abs(x - k) < 1.25) x = k + (x >= k ? 1.25 : -1.25);
     return x;
   }
   function arbre(p, x, z, s, feuilles, r) {
@@ -477,7 +499,8 @@ const M3D = (() => {
   function surTete(rt, ax, ay, k = 1) { return v3(rt * k * Math.sin(ax) * Math.cos(ay), rt * k * Math.sin(ay), rt * k * Math.cos(ax) * Math.cos(ay)); }
 
   function creePerso(p) {
-    const f = p.genre === "f", rT = TOON ? .25 : .215, peau = mat(p.peau, { rough: .55 }), cheveux = mat(p.cheveux, { rough: .6 });
+    TRAME = POP;
+    const f = p.genre === "f", rT = p.sig ? TETE_SIG.r : TOON ? .25 : .215, peau = mat(p.peau, { rough: .55 }), cheveux = mat(p.cheveux, { rough: .6 });
     const ZS = .74;                                   // le torse est ovale (moins profond que large)
     const racine = new T.Group(), corps = new T.Group(); racine.add(corps); S.add(racine);
     racine.scale.setScalar(p.taille);
@@ -592,7 +615,9 @@ const M3D = (() => {
       for (const s of [-1, 1]) { const pts = []; for (let k = 0; k < 32; k++) { const a = k / 32 * 2 * PI; pts.push(v3(s * .095, .3 + Math.sin(a) * .19, Math.cos(a) * .15 - .01)); } mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts, true), 40, .014, 6, true), mat(shade(c, -.3)), torse, 0, 0, 0, { ombre: false }); }
     }
     // tête
-    const tete = new T.Group(); tete.position.y = .575 + rT * .92; torse.add(tete); pp.tete = tete;
+    const tete = new T.Group(); tete.position.y = .575 + rT * (p.sig ? .86 : .92); torse.add(tete); pp.tete = tete;
+    if (p.sig) { teteSignature(pp, p, tete, peau); accessoiresTete(pp, p, .29); }
+    else {
     boule(rT, peau, tete, 0, 0, 0, { seg: 40, contour: true }).scale.set(1, 1.04, .97);
     for (const s of [-1, 1]) boule(.036, peau, tete, s * rT * .97, -.01, 0, { seg: 14 }).scale.set(.55, 1, .85);
     boule(.022, mat(shade(p.peau, -.06), { rough: .5 }), tete, 0, -rT * .16, rT * .99, { seg: 14 });
@@ -614,12 +639,14 @@ const M3D = (() => {
     pp.visage = { yeux, sourcils, sourire, ouverte };
     coiffure(pp, p, cheveux, rT);
     accessoiresTete(pp, p, rT);
+    }
     if (p.acc.echarpe) {
       const c = p.acc.echarpe.col, m = tissu(c, p.acc.echarpe.motif, p.acc.echarpe.second);
       const o = mesh(new T.TorusGeometry(.085, .042, 12, 28), m, torse, 0, .545, .0, { contour: true }); o.rotation.x = PI / 2; o.scale.set(1.05, .9, 1);
       const pan = rboite(.08, .27, .03, .014, m, torse, .055, .38, avant(.4) + .045, { contour: true }); pan.rotation.set(-.12, 0, .06);
       for (let i = 0; i < 4; i++) boite(.008, .03, .02, m, pan, -.03 + i * .02, -.15, 0, { ombre: false });
     }
+    TRAME = false;
     return pp;
   }
   function chaussure(c, cheville, s, f, peau) {
@@ -682,6 +709,169 @@ const M3D = (() => {
     }
   }
 
+  /* ------------------------------------------------------------ le duo signature (« elle » et « lui ») */
+  // tête en « super-ellipsoïde » : entre la boule et le cube, c'est ce qui les rend reconnaissables de loin
+  const TETE_SIG = { r: .27, p: 2.6, sc: [1.04, .97, .9] };
+  function dirSph(th, ph) { return v3(Math.sin(ph) * Math.sin(th), Math.cos(th), Math.cos(ph) * Math.sin(th)); }
+  function surSuper(d, r, p, sc) {                // point (et normale) de la surface dans la direction d
+    const t = r / Math.pow(Math.pow(Math.abs(d.x / sc[0]), p) + Math.pow(Math.abs(d.y / sc[1]), p) + Math.pow(Math.abs(d.z / sc[2]), p), 1 / p);
+    const P = d.clone().multiplyScalar(t), u = [P.x / (r * sc[0]), P.y / (r * sc[1]), P.z / (r * sc[2])];
+    const n = v3(...u.map((x, i) => Math.sign(x) * Math.pow(Math.abs(x), p - 1) / sc[i])).normalize();
+    return { P, n };
+  }
+  // coque (crâne, cheveux) : nappe paramétrée, avec un bord inférieur thMax(ph) bien net (frange, nuque) et un rayon qui peut s'évaser
+  function coque(r, p, sc, thMax, o = {}) {
+    const ws = o.ws || 72, hs = o.hs || 28, ph0 = o.ph0 ?? -PI, ph1 = o.ph1 ?? PI, th0 = o.th0 || 0, evase = o.evase || (() => 1);
+    const pos = [], nor = [], idx = [];
+    for (let j = 0; j <= hs; j++) for (let i = 0; i <= ws; i++) {
+      const ph = lerp(ph0, ph1, i / ws), th = lerp(typeof th0 === "function" ? th0(ph) : th0, thMax(ph), j / hs);
+      const { P, n } = surSuper(dirSph(Math.max(th, 1e-4), ph), r, p, sc), k = evase(th, ph);
+      pos.push(P.x * k, P.y * k, P.z * k); nor.push(n.x, n.y, n.z);
+    }
+    for (let j = 0; j < hs; j++) for (let i = 0; i < ws; i++) { const a = j * (ws + 1) + i, b = a + ws + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+    const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); geo.setAttribute("normal", new T.Float32BufferAttribute(nor, 3)); geo.setIndex(idx);
+    return geo;
+  }
+  const lisse = (a, b, x) => { const u = clamp((x - a) / (b - a)); return u * u * (3 - 2 * u); };
+  function etiquette(parent, x, y, z, k = 1) {     // la petite étiquette de prix jaune, accrochée à un fil
+    const g = new T.Group(); g.position.set(x, y, z); parent.add(g);
+    cyl(.0018, .0018, .035 * k, mat("#2b1740", { trame: false }), g, 0, -.0175 * k, 0, { seg: 6, ombre: false });
+    const sh = new T.Shape(), w = .026 * k, h = .05 * k, c = .012 * k;
+    sh.moveTo(0, 0); sh.lineTo(w, -c); sh.lineTo(w, -h); sh.lineTo(-w, -h); sh.lineTo(-w, -c); sh.closePath();
+    const trou = new T.Path(); trou.absarc(0, -c * .9, .0045 * k, 0, 2 * PI, true); sh.holes.push(trou);
+    const geo = new T.ExtrudeGeometry(sh, { depth: .005 * k, bevelEnabled: false }); geo.translate(0, -.03 * k, -.0025 * k);
+    mesh(geo, mat("#ffd60a", { rough: .4, trame: false }), g, 0, 0, 0, { ombre: false, contour: true });
+    return g;
+  }
+  function teteSignature(pp, p, tete, peau) {
+    const { r, p: ex, sc } = TETE_SIG, elle = p.sig === "elle";
+    const cheveux = mat(p.cheveux, { rough: .5 }), encreS = "#2b1740";
+    const sur = (ax, ay, k = 1) => { const q = surSuper(v3(Math.sin(ax) * Math.cos(ay), Math.sin(ay), Math.cos(ax) * Math.cos(ay)), r, ex, sc); return { P: q.P.multiplyScalar(k), n: q.n, q: new T.Quaternion().setFromUnitVectors(v3(0, 0, 1), q.n) }; };
+    const pose = (o, s) => { o.position.copy(s.P); o.quaternion.copy(s.q); return o; };
+    mesh(coque(r, ex, sc, () => PI, { ws: 64, hs: 40 }), peau, tete, 0, 0, 0, { contour: true });
+    // yeux « malins » : grand blanc, iris sombre, paupière qui tombe à moitié
+    const yeux = [], blanc = sansTrame(() => mat("#fbf8f2", { rough: .3 })), iris = sansTrame(() => mat("#24161f", { rough: .2 })), reflet = new T.MeshBasicMaterial({ color: "#ffffff" });
+    const mPaup = mat(shade(p.peau, -.035), { rough: .5 }), mTrait = mat(encreS, { trame: false });
+    for (const s of [-1, 1]) {
+      const o = pose(new T.Group(), sur(s * .34, -.01, .985)); tete.add(o);
+      const e = new T.Group(); e.scale.set(.064, .08, .04); o.add(e);
+      mesh(new T.SphereGeometry(1, 28, 18), blanc, e, 0, 0, 0, { ombre: false });
+      const regard = new T.Group(); e.add(regard);
+      mesh(new T.SphereGeometry(.56, 20, 14), iris, regard, 0, 0, .78, { ombre: false }).scale.z = .45;
+      mesh(new T.SphereGeometry(.17, 10, 8), reflet, e, -.22, .3, .99, { ombre: false });
+      mesh(new T.SphereGeometry(.08, 8, 6), reflet, e, .2, -.18, 1.0, { ombre: false });
+      const paup = new T.Group(); e.add(paup);
+      const pm = mesh(new T.SphereGeometry(1.1, 28, 14, 0, 2 * PI, 0, PI / 2), mPaup, paup, 0, 0, 0, { ombre: false }); pm.material.side = T.DoubleSide;
+      const tr = mesh(new T.TorusGeometry(1.1, .085, 6, 28, PI), mTrait, paup, 0, 0, 0, { ombre: false }); tr.rotation.x = PI / 2; tr.rotation.z = PI;
+      if (elle) for (const k of [0, 1]) { const c = capsule(.05, .32, mTrait, paup, { contour: false, ombre: false }); c.position.set(s * (.82 + k * .14), 0, .55 - k * .3); c.rotation.set(0, 0, s * (2.2 + k * .35)); }
+      const ferme = new T.Group(); o.add(ferme); ferme.visible = false;
+      const arc = mesh(new T.TorusGeometry(.052, .0085, 8, 24, PI * .8), mTrait, ferme, 0, .012, .01, { ombre: false }); arc.rotation.z = PI * 1.1;
+      if (elle) { const c = capsule(.006, .028, mTrait, ferme, { contour: false, ombre: false }); c.position.set(s * .05, -.004, .01); c.rotation.z = s * 2.3; }
+      yeux.push({ o, e, regard, paup, ferme, s });
+    }
+    // sourcils de la couleur des cheveux (épais, très mobiles)
+    const sourcils = [];
+    for (const s of [-1, 1]) {
+      const g2 = pose(new T.Group(), sur(s * .35, .27, 1.0)); tete.add(g2);
+      const c = capsule(.016, .075, mat(p.cheveux, { trame: false }), g2, { contour: true, ombre: false }); c.geometry.translate(0, .0375, 0); c.rotation.z = PI / 2;
+      sourcils.push({ g: g2, c, s, base: g2.position.clone() });
+    }
+    // nez, oreilles, joues, taches de rousseur
+    pose(mesh(new T.SphereGeometry(elle ? .024 : .03, 14, 10), mat(shade(p.peau, -.05)), tete), sur(0, -.17, .995)).scale.set(1, .8, .7);
+    for (const s of [-1, 1]) {
+      const j = mesh(new T.SphereGeometry(.05, 12, 8), new T.MeshBasicMaterial({ color: "#ff5c8a", transparent: true, opacity: elle ? .4 : .3 }), tete, 0, 0, 0, { ombre: false });
+      pose(j, sur(s * .6, -.17, 1.0)); j.scale.set(1, .6, .2);
+      if (!elle) for (let k = 0; k < 5; k++) { const f2 = mesh(new T.SphereGeometry(.0095, 6, 4), mat(shade(p.peau, -.4), { trame: false }), tete, 0, 0, 0, { ombre: false }); pose(f2, sur(s * (.36 + (k % 3) * .09), -.1 - (k > 2 ? .07 : 0) + (k % 2) * .025, 1.003)); f2.scale.z = .3; }
+      const or = mesh(new T.SphereGeometry(.05, 14, 10), peau, tete, 0, 0, 0, { contour: true }); pose(or, sur(s * 1.5, -.04, .97)); or.scale.set(.5, 1, .8);
+    }
+    // bouche : petit sourire en coin, grand sourire ouvert, « O »
+    const b = pose(new T.Group(), sur(0, -.37, 1.0)); tete.add(b);
+    const mLevre = mat("#3a1420", { trame: false });
+    const coin = new T.Group(); b.add(coin);
+    mesh(new T.TorusGeometry(.042, .0105, 8, 24, PI * .7), mLevre, coin, .014, .016, 0, { ombre: false }).rotation.z = PI * 1.2;
+    const grand = new T.Group(); b.add(grand);
+    mesh(new T.SphereGeometry(1, 24, 12, 0, 2 * PI, PI / 2, PI / 2), mat("#3a1420", { trame: false }), grand, 0, 0, 0, { ombre: false }).scale.set(.066, .055, .022);
+    mesh(new T.SphereGeometry(1, 16, 8), sansTrame(() => mat("#ffffff")), grand, 0, -.008, .005, { ombre: false }).scale.set(.05, .011, .02);
+    mesh(new T.SphereGeometry(1, 16, 8), mat("#e8607a", { trame: false }), grand, 0, -.038, .008, { ombre: false }).scale.set(.034, .014, .014);
+    const rond = mesh(new T.SphereGeometry(1, 18, 12), mat("#3a1420", { trame: false }), b, 0, -.01, 0, { ombre: false }); rond.scale.set(.03, .038, .016);
+    const plat = capsule(.008, .05, mLevre, b, { contour: false, ombre: false }); plat.rotation.z = PI / 2; plat.position.set(.025, .0, .004);
+    pp.visage = { sig: true, yeux, sourcils, coin, grand, rond, plat, bouche: b };
+    // cheveux
+    const cache = p.acc.bonnet || p.acc.casquette || p.acc.bob;
+    if (elle) {
+      // carré rose à frange droite, et deux chignons sur le dessus
+      const bord = ph => { const a = Math.abs(ph); return lerp(.35 * PI + .045 * Math.pow(Math.abs(Math.sin(ph * 4.2)), .6), lerp(.62 * PI, .68 * PI, lisse(1.9, 2.6, a)), lisse(.82, 1.02, a)); };
+      const evase = (th, ph) => 1.07 + .16 * lisse(.4 * PI, .66 * PI, th) * lisse(.7, 1.2, Math.abs(ph)) + .03 * lisse(.2 * PI, .35 * PI, th);
+      const geo = coque(r, ex, sc, bord, { ws: 96, hs: 30, th0: cache ? (ph => Math.min(bord(ph) - .05, .44 * PI)) : 0, evase });
+      const m = mesh(geo, cheveux, tete, 0, 0, 0, { contour: true }); m.material = cheveux.clone(); m.material.side = T.DoubleSide;
+      if (!cache) {
+        const d = sur(0, 1.25, 1.0).P, chig = new T.Group(); chig.position.set(d.x, d.y + .02, d.z - .07); chig.rotation.x = -.42; tete.add(chig);
+        const cg = boule(r * .56, cheveux, chig, 0, r * .52, 0, { seg: 36, contour: true }); cg.scale.set(1.08, .92, 1);
+        const anneau = mesh(new T.TorusGeometry(r * .36, .02, 8, 30), mat("#ffd60a", { trame: false }), chig, 0, r * .08, 0, { contour: true }); anneau.rotation.x = PI / 2;
+        boule(r * .2, cheveux, chig, r * .32, r * .78, -r * .1, { seg: 18, contour: true });
+        pp.chignons = [chig];
+      }
+      for (const s of [-1, 1]) { const q = sur(s * 1.42, -.5, 1.0).P; pp.boucles = pp.boucles || []; pp.boucles.push(etiquette(tete, q.x * 1.08, q.y, q.z, 1.35)); }
+    } else {
+      // court sur les côtés, grosse vague bleue sur le dessus
+      const bord = ph => { const a = Math.abs(ph); return lerp(.29 * PI + .07 * PI * lisse(-.2, .7, ph) * (1 - lisse(.7, 1.1, ph)), lerp(.44 * PI, .6 * PI, lisse(1.7, 2.6, a)), lisse(.6, 1.25, a)); };
+      const geo = coque(r, ex, sc, bord, { ws: 80, hs: 24, th0: cache ? (ph => Math.min(bord(ph) - .05, .4 * PI)) : 0, evase: () => 1.05 });
+      const m = mesh(geo, cheveux, tete, 0, 0, 0, { contour: true }); m.material = cheveux.clone(); m.material.side = T.DoubleSide;
+      if (!cache) {
+        // la vague : une grosse mèche qui roule vers l'avant et retombe sur le côté
+        const vague = new T.Group(); vague.position.copy(sur(-.1, .8, 1.0).P); tete.add(vague);
+        const b1 = boule(r * .62, cheveux, vague, 0, .02, -.06, { seg: 30, contour: true }); b1.scale.set(1.5, .62, 1.3); b1.rotation.set(-.12, 0, .12);
+        const b2 = boule(r * .5, cheveux, vague, .04, .07, .1, { seg: 28, contour: true }); b2.scale.set(1.45, .62, 1.05); b2.rotation.set(-.32, 0, .2);
+        const b3 = boule(r * .34, cheveux, vague, .13, .07, .24, { seg: 24, contour: true }); b3.scale.set(1.4, .7, 1); b3.rotation.set(-.5, 0, .5);
+        pp.vague = vague;
+      }
+      // lunettes rondes jaunes (sauf si le produit, ce sont des lunettes)
+      if (!p.acc.lunettes) {
+        const mL = mat("#ffd60a", { rough: .35, trame: false }), pts = [];
+        for (const y of yeux) {
+          const c = mesh(new T.TorusGeometry(.086, .012, 10, 32), mL, y.o, 0, -.002, .046, { contour: true, ombre: false });
+          pts.push(y.o.position.clone().add(v3(0, 0, .05).applyQuaternion(y.o.quaternion)));
+          const s = y.s, a = sur(s * .78, .03, 1.0).P, bras = new T.Group(); tete.add(bras);
+          const debut = y.o.position.clone().add(v3(s * .086, 0, .046).applyQuaternion(y.o.quaternion));
+          const fin = sur(s * 1.45, .03, 1.02).P, long = debut.distanceTo(fin);
+          const br = boite(.012, .012, long, mL, bras, 0, 0, 0, { ombre: false }); bras.position.copy(debut.clone().lerp(fin, .5)); bras.lookAt(tete.localToWorld(fin.clone()));
+        }
+        const pont = new T.CatmullRomCurve3([pts[0].clone().add(v3(.078, .01, 0)), v3(0, pts[0].y + .03, pts[0].z + .015), pts[1].clone().add(v3(-.078, .01, 0))]);
+        mesh(new T.TubeGeometry(pont, 10, .011, 6), mL, tete, 0, 0, 0, { ombre: false });
+      }
+      const q = sur(-1.45, -.33, 1.0).P; pp.boucles = [etiquette(tete, q.x * 1.05, q.y, q.z, 1.35)];
+    }
+  }
+  // expressions du duo : paupières, regard, sourcils et bouche
+  const EXPR_SIG = {
+    malin:   { paup: [.42, .42], incl: .12, sourc: [[.012, .16], [0, -.05]], bouche: "coin" },
+    sourire: { paup: [.22, .22], incl: 0, sourc: [[.01, .05], [.01, -.05]], bouche: "grand" },
+    joie:    { paup: [.5, .5], incl: -.1, sourc: [[.02, .1], [.02, -.1]], bouche: "grand" },
+    wow:     { paup: [0, 0], incl: 0, sourc: [[.035, .02], [.035, -.02]], bouche: "rond" },
+    choque:  { paup: [0, 0], incl: 0, sourc: [[.045, -.08], [.045, .08]], bouche: "rond", petit: true },
+    clin:    { paup: [.3, 1], incl: .08, sourc: [[.018, .14], [-.006, -.1]], bouche: "coin" },
+    parle:   { paup: [.25, .25], incl: 0, sourc: [[.012, .05], [.012, -.05]], bouche: "parle" },
+    doute:   { paup: [.55, .5], incl: .2, sourc: [[-.004, .28], [.022, .1]], bouche: "plat" },
+  };
+  function expressionSig(pp, expr, t, o = {}) {
+    const E = EXPR_SIG[expr] || EXPR_SIG.malin, V = pp.visage;
+    const cligne = (t + (pp.p.sig === "elle" ? 1.3 : 0)) % 3.4 < .1 && expr !== "clin";
+    V.yeux.forEach((y, i) => {
+      const k = cligne ? 1 : E.paup[i];
+      y.e.visible = k < .85; y.ferme.visible = k >= .85;
+      y.paup.rotation.set(lerp(-PI / 2 - .25, PI / 2 + .05, k), 0, -y.s * E.incl);
+      const gx = o.regard ? o.regard[0] : 0, gy = o.regard ? o.regard[1] : 0;
+      y.regard.rotation.set(-gy * .35, gx * .45, 0);
+      const sp = E.petit ? .75 : 1; y.regard.scale.set(sp, sp, 1);
+    });
+    V.sourcils.forEach((sc, i) => { const [dy, rz] = E.sourc[i]; sc.g.position.copy(sc.base).add(v3(0, dy, 0)); sc.c.rotation.z = PI / 2 + rz * -sc.s + (sc.s < 0 ? PI : 0); });
+    let bouche = E.bouche;
+    if (bouche === "parle") bouche = Math.sin(t * 22) + Math.sin(t * 13.7) > .2 ? "rond" : "grand";
+    V.coin.visible = bouche === "coin"; V.grand.visible = bouche === "grand"; V.rond.visible = bouche === "rond"; V.plat.visible = bouche === "plat";
+    if (bouche === "rond") V.rond.scale.set(.03, E.petit ? .046 : .038, .016);
+    if (pp.boucles) pp.boucles.forEach((e, i) => { e.rotation.z = .25 * Math.sin(t * 5.3 + i * 2); e.rotation.x = .15 * Math.sin(t * 4.1 + i); });
+  }
+
   /* ------------------------------------------------------------ poses */
   function poseBras(b, nom, t, o = {}) {
     const s = b.s; let ex = 0, ez = .12, cx = -.18, cz = 0;
@@ -690,6 +880,12 @@ const M3D = (() => {
     else if (nom === "hourra") { ex = -.2; ez = 2.55 + .1 * Math.sin(t * 16 + s); cz = .35 + .12 * Math.sin(t * 16 + s); cx = 0; }
     else if (nom === "salut") { ex = -.2; ez = 2.35; cx = 0; cz = .25 + .45 * Math.sin(t * 13); }
     else if (nom === "tenir") { ex = -.42; ez = .2; cx = -1.5; }
+    else if (nom === "applaudit") { const k = Math.pow(Math.abs(Math.sin(t * PI * 2.6)), .6); ex = -1.15; ez = -.12 - .26 * k; cx = -1.05; }
+    else if (nom === "surpris") { ex = -.95 + .06 * Math.sin(t * 9); ez = .55; cx = -1.75; }
+    else if (nom === "pointe") { ex = -1.45; ez = .35 + (o.cote || 0); cx = -.06; }
+    else if (nom === "croise") { ex = -.6; ez = -.42; cx = -1.85; }
+    else if (nom === "ouverts") { ex = -.45; ez = 1.05 + .05 * Math.sin(t * 3 + s); cx = -.35; }
+    else if (nom === "poing") { ex = -.25; ez = .3; cx = -2.25 + .25 * Math.sin(t * 14); }
     else if (nom === "lancer") {
       const q = o.lancer || 0;
       if (q < .5) { const u = eOut(q / .5); ex = lerp(0, 2.75, u); ez = lerp(.12, .3, u); cx = lerp(-.18, -1.45, u); }
@@ -698,7 +894,8 @@ const M3D = (() => {
     if (o.mix != null) { const u = eInOut(o.mix); ex = lerp(0, ex, u); ez = lerp(.12, ez, u); cx = lerp(-.2, cx, u); cz = lerp(0, cz, u); }
     b.epaule.rotation.set(ex, 0, s * ez); b.coude.rotation.set(cx, 0, s * cz);
   }
-  function expression(pp, expr, t) {
+  function expression(pp, expr, t, o) {
+    if (pp.visage.sig) return expressionSig(pp, expr, t, o);
     const V = pp.visage, wow = expr === "wow";
     V.sourire.visible = !wow; V.ouverte.visible = wow;
     V.yeux.forEach((o, i) => { o.scale.set(1, expr === "clin" && i === 1 ? .12 : wow ? 1.18 : 1, 1); });
@@ -747,7 +944,7 @@ const M3D = (() => {
   }
   function rendre(t) {
     for (const f of anim) f(t);
-    const c = perso.racine.position;
+    const c = FOCUS3 || perso.racine.position;
     soleil.target.position.set(c.x, cfg.y0, c.z); soleil.position.copy(soleil.target.position).add(cfg.soleil[2]);
     if (cfg.lumPerso) cfg.lumPerso.position.set(c.x + cfg.perso[2].x, cfg.perso[2].y, cfg.perso[2].z);
     if (cfg.lumFace) cfg.lumFace.position.copy(CAM.position).add(v3(-.5, .6, 0));
@@ -891,8 +1088,9 @@ const M3D = (() => {
   }
 
   /* ============================================================ préparation */
-  function init(nomDecor) {
-    TOON = !!ST.toon;
+  let ENV = null;
+  function prepareRendu() {
+    POP = !!ST.pop; TOON = !!ST.toon || POP;
     if (!R) {
       const o = window.M3D_OPTS || {}, k = o.echelle || 1;
       const c = document.createElement("canvas"); c.width = Math.round(W * k); c.height = Math.round(H * k);
@@ -900,41 +1098,59 @@ const M3D = (() => {
       R.setPixelRatio(1); R.setSize(c.width, c.height, false);
       R.shadowMap.enabled = true; R.shadowMap.type = T.PCFShadowMap;
       R.outputColorSpace = T.SRGBColorSpace;
+      UPOP.uCell.value = 13 * k;
     }
     R.toneMapping = TOON ? T.NoToneMapping : T.NeutralToneMapping;
-    GRAD = new T.DataTexture(new Uint8Array([120, 120, 120, 255, 190, 190, 190, 255, 255, 255, 255, 255]), 3, 1, T.RGBAFormat);
+    GRAD = new T.DataTexture(new Uint8Array(POP ? [150, 150, 150, 255, 205, 205, 205, 255, 255, 255, 255, 255] : [120, 120, 120, 255, 190, 190, 190, 255, 255, 255, 255, 255]), 3, 1, T.RGBAFormat);
     GRAD.minFilter = GRAD.magFilter = T.NearestFilter; GRAD.needsUpdate = true;
     contourMat = new T.ShaderMaterial({
-      uniforms: { e: { value: .0021 }, c: { value: new T.Color(ST.encre || "#17151c") } }, side: T.BackSide,
+      uniforms: { e: { value: POP ? .0026 : .0021 }, c: { value: new T.Color(ST.encre || "#17151c") } }, side: T.BackSide,
       vertexShader: "uniform float e; void main(){ vec4 p = modelViewMatrix * vec4(position, 1.); vec3 n = normalize(normalMatrix * normal); p.xyz += n * e * max(-p.z, .3); gl_Position = projectionMatrix * p; }",
       fragmentShader: "uniform vec3 c; void main(){ gl_FragColor = vec4(c, 1.); \n#include <colorspace_fragment>\n }",
     });
-    S = new T.Scene(); anim = [];
+    if (!ENV) ENV = new T.PMREMGenerator(R).fromScene(new T.RoomEnvironment(), .04).texture;
+  }
+  function libere() {                            // vide la scène précédente (on en reconstruit une par produit)
+    if (!S) return;
+    S.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) [].concat(o.material).forEach(m => { if (m === contourMat) return; for (const k in m) if (m[k] && m[k].isTexture && m[k] !== GRAD) m[k].dispose(); m.dispose(); });
+    });
+    if (soleil && soleil.shadow && soleil.shadow.map) soleil.shadow.map.dispose();
+  }
+  function monte(nom, defs, graine, spots) {
+    libere();
+    S = new T.Scene(); anim = []; SPOTS = spots || null; FOCUS3 = null;
     CAM = new T.PerspectiveCamera(32, W / H, .05, 1400); S.add(CAM);
-    const pm = new T.PMREMGenerator(R);
-    S.environment = pm.fromScene(new T.RoomEnvironment(), .04).texture;
-    const nom = DECORS.includes(nomDecor) ? nomDecor : DECORS[hash((P.d.titre || "") + (P.d.jour || "")) % DECORS.length];
-    const r = rng(hash((P.d.titre || "") + nom));
+    S.environment = ENV;
+    const r = rng(graine);
     cfg = { nom, y0: 0 };
     const monde = new T.Group(); S.add(monde);
     Object.assign(cfg, LISTE[nom](monde, r));
     S.environmentIntensity = cfg.env;
     if (cfg.brouillard) S.fog = new T.Fog(cfg.brouillard[0], cfg.brouillard[1], cfg.brouillard[2]);
     R.toneMappingExposure = cfg.expo || 1;
-    hemi = new T.HemisphereLight(cfg.hemi[0], cfg.hemi[1], cfg.hemi[2] * (TOON ? 1.2 : 1)); S.add(hemi);
-    soleil = new T.DirectionalLight(cfg.soleil[0], cfg.soleil[1] * (TOON ? 1.1 : 1)); soleil.castShadow = true;
+    // style pop : les personnages restent lisibles même la nuit (on garde l'ambiance par le ciel et les lumières)
+    // et gardent leurs vraies couleurs (peau, cheveux) : on rapproche les lumières du blanc
+    const blanchi = (c, k) => POP ? new T.Color(c).lerp(new T.Color("#fff6ee"), k) : c;
+    hemi = new T.HemisphereLight(blanchi(cfg.hemi[0], .6), cfg.hemi[1], POP ? Math.max(cfg.hemi[2] * 1.15, 1.0) : cfg.hemi[2] * (TOON ? 1.2 : 1)); S.add(hemi);
+    soleil = new T.DirectionalLight(blanchi(cfg.soleil[0], .55), POP ? Math.max(cfg.soleil[1], 2.0) : cfg.soleil[1] * (TOON ? 1.1 : 1)); soleil.castShadow = true;
     soleil.shadow.mapSize.setScalar((window.M3D_OPTS || {}).ombre || 2048); soleil.shadow.bias = -.0004; soleil.shadow.normalBias = .02; soleil.shadow.radius = 3;
-    Object.assign(soleil.shadow.camera, { left: -3, right: 3, top: 3.5, bottom: -1.5, near: .5, far: 30 });
+    Object.assign(soleil.shadow.camera, { left: -3.5, right: 3.5, top: 3.5, bottom: -1.5, near: .5, far: 30 });
     S.add(soleil); S.add(soleil.target);
+    UPOP.uLit.value.copy(soleil.color).multiplyScalar(soleil.intensity / PI);
     if (cfg.face) { cfg.lumFace = new T.DirectionalLight(cfg.face[0], cfg.face[1]); S.add(cfg.lumFace); cfg.lumFace.target.position.set(0, 1, 0); }
     if (cfg.perso) { cfg.lumPerso = new T.PointLight(cfg.perso[0], cfg.perso[1], 9, 1.6); S.add(cfg.lumPerso); }
     const contre = cfg.contre || ["#ffffff", cfg.nom === "nuit" || cfg.nom === "defile" ? 2.2 : 1.4, v3(2, 5, -6)];
     cfg.lumContre = new T.DirectionalLight(contre[0], contre[1] * (TOON ? .6 : 1)); cfg.contreDir = contre[2]; S.add(cfg.lumContre); S.add(cfg.lumContre.target);
-    perso = creePerso(P.persos[0]);
-    // la carte produit (même dessin que la carte 2D, pour un raccord parfait)
+    persos = defs.map(d => creePerso(d)); perso = persos[0];
+    return nom;
+  }
+  // la carte produit (même dessin que la carte 2D, pour un raccord parfait)
+  function faitCarte(img) {
     CW = CARTE.w + 2 * MARGE; CH = CARTE.h + 2 * MARGE;
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
-    carte(P.img, W / 2, H / 2, CARTE.w, CARTE.h, 0);
+    carte(img, W / 2, H / 2, CARTE.w, CARTE.h, 0);
     const tc = document.createElement("canvas"); tc.width = CW; tc.height = CH;
     tc.getContext("2d").drawImage(cv, W / 2 - CW / 2, H / 2 - CH / 2, CW, CH, 0, 0, CW, CH);
     g.clearRect(0, 0, W, H); g.restore();
@@ -944,7 +1160,19 @@ const M3D = (() => {
     voile = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({ uniforms: { a: { value: 0 } }, transparent: true, depthTest: false, depthWrite: false,
       vertexShader: "void main(){ gl_Position = vec4(position.xy, 0., 1.); }", fragmentShader: "uniform float a; void main(){ gl_FragColor = vec4(.04, .04, .08, a); }" }));
     voile.renderOrder = 10; voile.frustumCulled = false; S.add(voile);
+  }
+  function init(nomDecor) {
+    prepareRendu();
+    const nom = DECORS.includes(nomDecor) ? nomDecor : DECORS[hash((P.d.titre || "") + (P.d.jour || "")) % DECORS.length];
+    monte(nom, [P.persos[0]], hash((P.d.titre || "") + nom));
+    faitCarte(P.img);
     return nom;
   }
-  return { init, accroche, marche, action, fin, DECORS, decor: () => cfg && cfg.nom };
+  // boîte à outils pour d'autres montages (compil.js)
+  const kit = {
+    T, v3, prepareRendu, monte, faitCarte, creePerso, poseFace, poseMarche, poseBras, expression, vue, rendre, ecran, carteEcran, carteMonde,
+    DIM, V3, cfg: () => cfg, persos: () => persos, cam: () => CAM, scene: () => S, carte3d: () => carte3d, voile: () => voile, CW: () => CW, CH: () => CH,
+    focus: v => { FOCUS3 = v; }, mainMonde: (pp, i = 0) => { const b = pp.bras[i]; pp.racine.updateMatrixWorld(true); return b.main.localToWorld(v3(0, -.06, .02)); },
+  };
+  return { init, accroche, marche, action, fin, DECORS, decor: () => cfg && cfg.nom, kit };
 })();
