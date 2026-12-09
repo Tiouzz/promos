@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Animation promo</title>
+<style>
+@font-face{font-family:Anton;src:url(fonts/Anton-Regular.ttf)}
+@font-face{font-family:Inter;src:url(fonts/Inter.ttf);font-weight:100 900}
+html,body{margin:0;background:#111}
+canvas{display:block;width:540px;height:960px;margin:auto}
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+"use strict";
+/* Vidéo 2D d'une promo : 1080x1920, 30 i/s.
+   setup(promo) prépare tout, frame(i) dessine l'image n° i et la renvoie en JPEG (data URL).
+   Ouvrir anim.html?demo dans un navigateur pour la voir tourner. */
+const W = 1080, H = 1920, FPS = 30;
+const cv = document.getElementById("c"), g = cv.getContext("2d");
+g.imageSmoothingQuality = "high";
+
+/* ------------------------------------------------------------ outils */
+const D = Math.PI / 180;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const eOut = x => 1 - Math.pow(1 - x, 3);
+const eInOut = x => (x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const eBack = x => { const c1 = 1.9, c3 = c1 + 1; return x <= 0 ? 0 : 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+function rng(seed) { let s = (seed >>> 0) || 1; return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296; }
+function hash(str) { let h = 2166136261; for (const ch of str) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+
+function hex2rgb(h) { h = h.replace("#", ""); return [0, 2, 4].map(i => parseInt(h.substr(i, 2), 16)); }
+function rgb2hex(c) { return "#" + c.map(v => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, "0")).join(""); }
+function shade(hex, k) { const c = hex2rgb(hex); return rgb2hex(c.map(v => (k < 0 ? v * (1 + k) : v + (255 - v) * k))); }
+function lum(hex) { const [r, gg, b] = hex2rgb(hex).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * r + .7152 * gg + .0722 * b; }
+function dist(a, b) { const x = hex2rgb(a), y = hex2rgb(b); return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]); }
+function plusLoin(ref, choix) { return choix.reduce((m, c) => (dist(c, ref) > dist(m, ref) ? c : m), choix[0]); }
+
+function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+function lisse(pts, ferme = true) {           // courbe passant par les points (Catmull-Rom)
+  const n = pts.length, P = i => pts[ferme ? (i + n) % n : clamp(i, 0, n - 1)];
+  g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 0; i < (ferme ? n : n - 1); i++) {
+    const p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
+    g.bezierCurveTo(p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
+                    p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6, p2[0], p2[1]);
+  }
+  if (ferme) g.closePath();
+}
+function trait(x1, y1, x2, y2, w, col) {
+  g.strokeStyle = col; g.lineWidth = w; g.lineCap = "round"; g.lineJoin = "round";
+  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+}
+function rond(x, y, r, col) { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI); g.fill(); }
+function ovale(x, y, rx, ry, col, rot = 0) { g.fillStyle = col; g.beginPath(); g.ellipse(x, y, rx, ry, rot, 0, 2 * Math.PI); g.fill(); }
+function police(size, fam = "Anton", poids = "") { g.font = `${poids} ${Math.round(size)}px ${fam}`.trim(); }
+function ajuste(txt, maxW, size, fam = "Anton", poids = "") {
+  police(size, fam, poids); const w = g.measureText(txt).width;
+  if (w > maxW) { size *= maxW / w; police(size, fam, poids); }
+  return size;
+}
+function coupe(txt, maxW, maxL) {             // découpe en lignes (police courante)
+  const mots = txt.split(/\s+/), lignes = []; let l = "";
+  for (const m of mots) {
+    const essai = l ? l + " " + m : m;
+    if (g.measureText(essai).width > maxW && l) { lignes.push(l); l = m; } else l = essai;
+  }
+  if (l) lignes.push(l);
+  if (lignes.length > maxL) { lignes.length = maxL; lignes[maxL - 1] += "…"; }
+  return lignes;
+}
+const euros = n => (n == null ? "" : (Math.abs(n - Math.round(n)) < .005 ? String(Math.round(n)) : n.toFixed(2).replace(".", ",")) + "€");
+
+/* ------------------------------------------------------------ analyse du produit */
+const mot = src => new RegExp(`(?<![\\p{L}\\d])(?:${src})(?![\\p{L}])`, "iu");
+const COULEURS = [
+  ["bleu marine|marine|navy", "#1f2a44"], ["noire?s?|black", "#1e1e22"], ["blancs?|blanches?|white|écrue?|ecru|crème|creme|cream|ivoire", "#f1eee6"],
+  ["gris|grise|grey|gray|anthracite|charcoal", "#85888e"], ["bleu ciel|ciel|light blue", "#9cc3e6"], ["bleue?s?|blue|denim|indigo", "#2f5da8"],
+  ["rouges?|red", "#c8202f"], ["bordeaux|burgundy", "#6e1a2c"], ["kaki|khaki|olive", "#6b6b3a"], ["verte?s?|green", "#2f6b45"],
+  ["beige|sable|sand|taupe|stone", "#d6c3a0"], ["camel|cognac|tan", "#b9864f"], ["marron|brown|chocolat", "#6b4430"],
+  ["roses?|pink", "#e8a1b5"], ["jaunes?|yellow", "#f2c230"], ["orange", "#ee7d2b"], ["violet|purple|lilas|mauve", "#6d4c9a"],
+].map(([s, c]) => [mot(s), c]);
+
+const MARQUES_BASKETS = /new balance|asics|vans|converse|salomon|reebok|nike|adidas|puma|veja|hoka|on running|saucony|diadora|le coq|fila|clarks|timberland|dr\.? ?martens|onitsuka|mizuno|k-swiss|autry/i;
+const MODELES_BASKETS = mot("\\d{3,4}[a-z]{0,2}|p6000|v5|wallabee|air ?max|air ?force|dunk|jordan|samba|gazelle|spezial|campus|superstar|stan smith|forum|old skool|chuck|suede|club c|gel-?\\S*|kayano|speedcat|cortez|blazer|pegasus|vomero");
+
+function analyse(d) {
+  const t = d.titre || "", m = d.marque || "";
+  const a = { type: "haut", sous: "pull", nom: "Pull", manches: "longues", motif: "", sansManches: false, acc: [] };
+  const R = s => mot(s).test(t);
+  if (R("baskets?|sneakers?|chaussures?|bottes?|bottines?|boots|mocassins?|derbys?|richelieu|sandales?|claquettes?|tongs?|mules?|espadrilles?|running|trainers?") ||
+      (!R("pull|sweat|hoodie|veste|doudoune|parka|manteau|blouson|jean|pantalon|jogging|chemise|t-?shirt|tee|polo|gilet|robe|jupe|short|bonnet|écharpe|echarpe|casquette|sac|ensemble|maillot|polaire|coffret|survêtement|legging")
+       && (MARQUES_BASKETS.test(m) || MODELES_BASKETS.test(t)))) {
+    a.type = "chaussures"; a.nom = "Baskets";
+    a.sous = R("bottes?|bottines?|boots|chelsea") ? "boot" : R("mocassins?|derbys?|richelieu|wallabee|clarks") || /clarks/i.test(m) ? "mocc"
+           : R("sandales?|claquettes?|tongs?|mules?") ? "claquette" : "sneaker";
+    if (a.sous === "boot") a.nom = "Boots"; if (a.sous === "mocc") a.nom = "Chaussures"; if (a.sous === "claquette") a.nom = "Claquettes";
+  } else if (R("ensemble|survêtement|survetement|tracksuit")) {
+    a.type = "ensemble"; a.sous = "jogging"; a.nom = "Ensemble";
+  } else if (R("veste|vestes|doudoune|parka|manteau|blouson|coupe-vent|polaire|gilet|anorak|trench|bomber|softshell|windbreaker|surchemise|overshirt")) {
+    a.type = "veste"; a.nom = "Veste";
+    a.sous = R("doudoune|puffer") ? "doudoune" : R("manteau|parka|trench") ? "manteau" : R("blouson|bomber") ? "blouson" : R("polaire|fleece") ? "polaire" : "veste";
+    if (a.sous === "doudoune") a.nom = "Doudoune"; if (a.sous === "manteau") a.nom = "Manteau";
+    a.sansManches = R("sans manches?|sleeveless|gilet");
+  } else if (R("robe")) {
+    a.type = "robe"; a.sous = "robe"; a.nom = "Robe";
+  } else if (R("polo|pull|pullover|sweat|sweatshirt|hoodie|capuche|t-?shirts?|tee-?shirts?|tee|chemise|maillot|débardeur|debardeur|top|crop|cardigan|maille|col roulé|haut")) {
+    a.type = "haut";
+    a.sous = R("polo") ? "polo" : R("hoodie|capuche") ? "hoodie" : R("sweat|sweatshirt") ? "sweat" : R("chemise") ? "chemise"
+           : R("t-?shirts?|tee-?shirts?|tee|top|crop") ? "tee" : R("maillot") ? "maillot" : R("débardeur|debardeur") ? "debardeur" : "pull";
+    a.nom = { polo: "Polo", hoodie: "Sweat", sweat: "Sweat", chemise: "Chemise", tee: "T-shirt", maillot: "Maillot", debardeur: "Débardeur", pull: "Pull" }[a.sous];
+    a.manches = ["polo", "tee", "maillot"].includes(a.sous) ? "courtes" : a.sous === "debardeur" ? "aucune" : "longues";
+  } else if (R("pantalons?|jeans?|shorts?|joggings?|leggings?|chinos?|cargos?|bermudas?|jupes?")) {
+    a.type = "bas";
+    a.sous = R("shorts?|bermudas?") ? "short" : R("jupes?") ? "jupe" : R("leggings?") ? "legging" : R("joggings?") ? "jogging" : R("jeans?") ? "jean" : R("cargos?") ? "cargo" : "pantalon";
+    a.nom = { short: "Short", jupe: "Jupe", legging: "Legging", jogging: "Jogging", jean: "Jean", cargo: "Cargo", pantalon: "Pantalon" }[a.sous];
+  } else if (R("bonnets?|écharpes?|echarpes?|casquettes?|chapeau|bob|sacs?|sacoche|banane|tote|gants?|lunettes|coffret")) {
+    a.type = "accessoire"; a.sous = "acc";
+    if (R("bonnets?")) a.acc.push("bonnet");
+    if (R("casquettes?")) a.acc.push("casquette");
+    if (R("chapeau|bob")) a.acc.push("bob");
+    if (R("écharpes?|echarpes?|snood")) a.acc.push("echarpe");
+    if (R("sac à dos|backpack")) a.acc.push("sacados"); else if (R("sacs?|sacoche|banane|tote")) a.acc.push("sac");
+    if (R("gants?")) a.acc.push("gants");
+    if (R("lunettes")) a.acc.push("lunettes");
+    if (!a.acc.length) a.acc.push("sac");
+    a.nom = { bonnet: "Bonnet", casquette: "Casquette", bob: "Bob", echarpe: "Écharpe", sacados: "Sac à dos", sac: "Sac", gants: "Gants", lunettes: "Lunettes" }[a.acc[0]];
+  }
+  if (R("carreaux|plaid|tartan|vichy|check")) a.motif = "carreaux";
+  else if (R("rayée?s?|rayures|marinière|mariniere|stripes?|striped")) a.motif = "rayures";
+  // à qui on le fait porter
+  a.genres = R("femmes?|women|woman|wmns") || ["robe", "jupe", "legging"].includes(a.sous) ? ["f", "f"]
+           : R("hommes?|men|man") ? ["h", "h"] : ["h", "f"];
+  // couleur : celle du titre si elle y est, sinon celle de la photo
+  let best = null;
+  for (const [re, c] of COULEURS) { const x = re.exec(t); if (x && (!best || x.index < best.i)) best = { i: x.index, c }; }
+  a.couleurTitre = best && best.c;
+  return a;
+}
+
+const ZONES = { haut: .46, veste: .42, ensemble: .5, robe: .5, bas: .7 };   // hauteur du produit sur une photo portée
+function couleursImage(img, type) {           // couleur dominante du produit (hors décor)
+  const s = 72, c = document.createElement("canvas"); c.width = c.height = s;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  const k = Math.min(s / img.naturalWidth, s / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
+  const x0 = Math.ceil((s - w) / 2), y0 = Math.ceil((s - h) / 2), x1 = Math.floor((s + w) / 2), y1 = Math.floor((s + h) / 2);
+  x.drawImage(img, (s - w) / 2, (s - h) / 2, w, h);
+  const d = x.getImageData(0, 0, s, s).data, px = (xx, y) => { const o = (y * s + xx) * 4; return [d[o], d[o + 1], d[o + 2]]; };
+  // le décor : les couleurs du bord de la photo (souvent plusieurs : mur, sol, ciel...)
+  const bord = [];
+  for (let y = y0; y < y1; y++) for (let xx = x0; xx < x1; xx++)
+    if (y < y0 + 2 || y >= y1 - 2 || xx < x0 + 2 || xx >= x1 - 2) bord.push([...px(xx, y), 1]);
+  const total = bord.length, fonds = kmoyennes(bord, 4).filter(e => e.w / total > .1).map(e => e.c);
+  const fondUni = fonds.length === 1;
+  const garder = (seuil) => {
+    const pts = [];
+    for (let y = y0 + 2; y < y1 - 2; y++) for (let xx = x0 + 2; xx < x1 - 2; xx++) {
+      const q = px(xx, y);
+      if (fonds.some(f => Math.hypot(q[0] - f[0], q[1] - f[1], q[2] - f[2]) < seuil)) continue;
+      const u = (xx - x0) / (x1 - x0), v = (y - y0) / (y1 - y0), zy = ZONES[type];
+      const p = fondUni ? 1 + 2 * Math.max(0, 1 - Math.hypot(u - .5, v - .5) * 2.2)
+                        : Math.exp(-Math.pow((u - .5) / .22, 2) - Math.pow((v - (zy || .5)) / (zy ? .2 : .25), 2)) + .02;
+      pts.push([...q, p]);
+    }
+    return pts;
+  };
+  const interieur = (x1 - x0 - 4) * (y1 - y0 - 4);
+  let pts = garder(40);
+  if (pts.length / interieur < .05) pts = garder(18);
+  const fond = rgb2hex(fonds[0] || [255, 255, 255]);
+  if (pts.length / interieur < .02) return { principale: fond, seconde: null, fond, fondUni };
+  const tri = kmoyennes(pts, 5).map(e => rgb2hex(e.c));
+  const principale = tri[0], seconde = fondUni ? tri.find(c => dist(c, principale) > 80) || null : null;
+  return { principale, seconde, fond, fondUni };
+}
+
+function kmoyennes(pts, k) {
+  if (!pts.length) return [];
+  const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+  const C = [pts.reduce((m, q) => (q[3] > m[3] ? q : m)).slice(0, 3)];
+  while (C.length < k) {
+    let best = null, bd = -1;
+    for (const q of pts) { const v = Math.min(...C.map(c => d2(c, q))) * q[3]; if (v > bd) { bd = v; best = q; } }
+    if (bd <= 0) break; C.push(best.slice(0, 3));
+  }
+  let S = [];
+  for (let it = 0; it < 10; it++) {
+    S = C.map(() => [0, 0, 0, 0]);
+    for (const q of pts) {
+      let j = 0, m = Infinity; C.forEach((c, i) => { const v = d2(c, q); if (v < m) { m = v; j = i; } });
+      S[j][0] += q[0] * q[3]; S[j][1] += q[1] * q[3]; S[j][2] += q[2] * q[3]; S[j][3] += q[3];
+    }
+    S.forEach((e, i) => { if (e[3]) C[i] = [e[0] / e[3], e[1] / e[3], e[2] / e[3]]; });
+  }
+  return C.map((c, i) => ({ c, w: S[i][3] })).filter(e => e.w > 0).sort((a, b) => b.w - a.w);
+}
+
+/* ------------------------------------------------------------ données de la vidéo */
+let P = null, VILLE_JOUR = null, VILLE_SOIR = null;
+const PEAUX = ["#f3cfb1", "#e2ac86", "#c98d66", "#9a6646", "#6b4430"];
+const CHEVEUX = ["#2a1d17", "#4a3020", "#7a4b2a", "#c79c58", "#161616", "#8a3b22"];
+
+function nomCourt(d, a) {
+  let t = (d.titre || "").split(/ - | – | — |, | \(|\s\|\s/)[0];
+  t = t.replace(/\b(du|de|tailles?|taille)\s+\S+\s+(au|à|a)\s+\S+/gi, "").replace(/\btaille\s+\S+/gi, "");
+  if (d.marque) t = t.replace(new RegExp(d.marque.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig"), "");
+  const vus = new Set(), syn = w => (/^(tee|t-?shirt|tee-?shirt|tshirt)$/i.test(w) ? "tee" : w.toLowerCase());
+  t = t.split(/\s+/).filter(w => {
+    if (/^(ss|ls|homme|hommes|femme|femmes|unisexe|mixte|adulte|men|women|mens|womens)$/i.test(w)) return false;
+    const k = syn(w); if (k === "tee" && vus.has(k)) return false; vus.add(k); return true;
+  }).join(" ");
+  t = t.replace(/\s{2,}/g, " ").replace(/^[\s\-–:]+|[\s\-–:]+$/g, "");
+  if (!t || /^(bon plan|promo|deal|offre)$/i.test(t)) t = a.nom;
+  return t;
+}
+
+function prepare(d, img) {
+  const a = analyse(d), r = rng(hash(d.titre || "x"));
+  const ci = img ? couleursImage(img, a.type) : { principale: "#2f5da8", seconde: null, fond: "#ffffff" };
+  const col = a.couleurTitre || ci.principale;
+  const second = ci.seconde && dist(ci.seconde, col) > 60 ? ci.seconde : (lum(col) > .6 ? "#2b2b30" : "#f1eee6");
+  // tenue neutre autour du produit : contraste avec lui et entre les pièces
+  const persos = a.genres.map((genre, i) => {
+    const neutreHaut = plusLoin(col, genre === "h" ? ["#efe9df", "#2b2d33", "#b9c4cf"] : ["#f3e5d6", "#2d2a30", "#c8b6a6"]);
+    const basPossibles = (genre === "h" ? ["#2f4a6d", "#26272b", "#c9b48f"] : ["#26272b", "#4a6a8f", "#d8c9b3"]).filter(c => dist(c, neutreHaut) > 90);
+    const neutreBas = plusLoin(col, basPossibles);
+    const p = {
+      genre, peau: PEAUX[Math.floor(r() * PEAUX.length)], cheveux: CHEVEUX[Math.floor(r() * CHEVEUX.length)],
+      coiffure: genre === "h" ? (r() < .5 ? "court" : "boucle") : (r() < .55 ? "queue" : "carre"),
+      phase: i * 1.7, taille: genre === "h" ? 1 : .96,
+      haut: { sous: "tee", col: neutreHaut, manches: "longues", motif: "" },
+      veste: null,
+      bas: { sous: genre === "h" ? "jean" : "pantalon", col: neutreBas },
+      chaussures: { sous: "sneaker", col: "#f4f4f2", semelle: "#e2e0dc", detail: null },
+      acc: {}, robe: null,
+    };
+    if (p.haut.col === "#2b2d33" || p.haut.col === "#2d2a30") p.haut.sous = "pull";
+    const prod = { col, second, motif: a.motif };
+    if (a.type === "haut" || a.type === "ensemble")
+      p.haut = { sous: a.type === "ensemble" ? "sweat" : a.sous, col, second, manches: a.type === "ensemble" ? "longues" : a.manches, motif: a.motif };
+    if (a.type === "bas" || a.type === "ensemble") p.bas = { sous: a.type === "ensemble" ? "jogging" : a.sous, col };
+    if (a.type === "veste") p.veste = { sous: a.sous, col, second, sansManches: a.sansManches };
+    if (a.type === "robe") p.robe = { col, motif: a.motif };
+    if (a.type === "chaussures") p.chaussures = {
+      sous: a.sous, col, semelle: a.sous === "mocc" ? "#c9a46b" : lum(col) > .6 ? "#e6e3dd" : "#f3f2ee",
+      detail: ci.seconde && dist(ci.seconde, col) > 60 ? ci.seconde : shade(col, lum(col) > .35 ? -.22 : .28) };
+    if (a.type === "accessoire") for (const k of a.acc) p.acc[k] = prod;
+    if (a.type === "veste" && dist(p.haut.col, col) < 90) p.haut.col = plusLoin(col, ["#efe9df", "#2b2d33"]);
+    if (genre === "f" && a.type !== "bas" && a.type !== "ensemble" && r() < .35) p.bas.sous = "jean";
+    return p;
+  });
+  const j = (d.jour || "").split("-");
+  P = {
+    d, a, img, col, second, persos,
+    marque: (d.marque || "").toUpperCase(),
+    nom: nomCourt(d, a),
+    remise: d.remise_pct || (d.ancien_prix && d.prix ? Math.round(100 - d.prix / d.ancien_prix * 100) : 0),
+    jour: j.length === 3 ? `${j[2]}/${j[1]}/${j[0]}` : "",
+    accent: "#e3001b", jaune: "#ffd400",
+  };
+  VILLE_JOUR = ville(hash(d.titre || "") ^ 77, PALETTES.jour);
+  VILLE_SOIR = ville(hash(d.titre || "") ^ 991, PALETTES.soir);
+  return P;
+}
+
+/* ------------------------------------------------------------ décor : la rue */
+const PALETTES = {
+  jour: { ciel: ["#8fcff7", "#e8f5fb"], loin: "#c4dbe6", facades: ["#f2dcc0", "#e9bfa0", "#d5dde0", "#f5e9cf", "#bcd6c9", "#e8c9c4", "#f0e2b6"],
+          fenetre: "#86b6d4", reflet: "#c8e3f2", allumee: null, trottoir: "#ddd7ce", joint: "#c9c1b5", bordure: "#eeeae4", route: "#4b4e57",
+          store: ["#e3001b", "#1f5b3f", "#22324f", "#d58a1d"], nuages: true, lampe: false },
+  soir: { ciel: ["#2a2b5e", "#f39a6b"], loin: "#5b4f78", facades: ["#4a4463", "#5a4a5e", "#3e4b60", "#62506a", "#45555f"],
+          fenetre: "#2b2c44", reflet: "#3a3c5a", allumee: "#ffcf7a", trottoir: "#6c6577", joint: "#5c5568", bordure: "#7d7688", route: "#2c2b38",
+          store: ["#e3001b", "#d58a1d", "#2f7a6a", "#7a2f6a"], nuages: false, lampe: true },
+};
+function ville(seed, pal) {
+  const r = rng(seed), loin = [], pres = [];
+  let x = 0;
+  while (x < 2600) { const w = 120 + r() * 200; loin.push({ x, w, h: 260 + r() * 420 }); x += w + r() * 30; }
+  const lenLoin = x; x = 0;
+  while (x < 3600) {
+    const w = 330 + r() * 230;
+    pres.push({ x, w, h: 560 + r() * 520, c: pal.facades[Math.floor(r() * pal.facades.length)],
+                boutique: r() < .55, store: pal.store[Math.floor(r() * pal.store.length)], g: r() });
+    x += w + 6;
+  }
+  const lum = []; for (let i = 0; i < 400; i++) lum.push(r());
+  return { pal, loin, lenLoin, pres, lenPres: x, lum };
+}
+
+const SOL = -210;                                // pied des façades (le personnage marche en y = 0)
+function decor(V, cam, dist) {
+  const pal = V.pal;
+  const ciel = g.createLinearGradient(0, 0, 0, H); ciel.addColorStop(0, pal.ciel[0]); ciel.addColorStop(.75, pal.ciel[1]);
+  g.fillStyle = ciel; g.fillRect(0, 0, W, H);
+  if (!pal.nuages) { const s = g.createRadialGradient(780, 980, 10, 780, 980, 360); s.addColorStop(0, "rgba(255,214,150,.95)"); s.addColorStop(.25, "rgba(255,190,120,.55)"); s.addColorStop(1, "rgba(255,170,110,0)"); g.fillStyle = s; g.fillRect(0, 500, W, 1000); }
+  g.save(); cam();
+  const vis = visible();
+  if (pal.nuages) {
+    g.fillStyle = "rgba(255,255,255,.85)";
+    for (let i = 0; i < 6; i++) {
+      const x = ((i * 520 - dist * .06) % 3120 + 3120) % 3120 - 900, y = -1180 - (i % 3) * 140;
+      for (const [dx, dy, rr2] of [[0, 0, 60], [60, -25, 75], [130, 0, 58], [65, 18, 60]]) { g.beginPath(); g.arc(x + dx, y + dy, rr2, 0, 7); g.fill(); }
+    }
+  }
+  // immeubles lointains
+  g.fillStyle = pal.loin;
+  pave(V.loin, V.lenLoin, dist * .3, vis, b => g.fillRect(b.X, SOL - 300 - b.h, b.w, b.h + 320));
+  // façades
+  pave(V.pres, V.lenPres, dist * .78, vis, b => facade(b, pal, V));
+  // trottoir, bordure, route
+  g.fillStyle = pal.trottoir; g.fillRect(vis.x0, SOL, vis.x1 - vis.x0, 380);
+  g.strokeStyle = pal.joint; g.lineWidth = 4;
+  const pas = 190, dep = -((dist % pas) + pas) % pas;
+  for (let x = Math.floor((vis.x0 - dep) / pas) * pas + dep; x < vis.x1; x += pas) { g.beginPath(); g.moveTo(x + 40, SOL); g.lineTo(x - 30, 170); g.stroke(); }
+  g.beginPath(); g.moveTo(vis.x0, -80); g.lineTo(vis.x1, -80); g.stroke();
+  g.fillStyle = pal.bordure; g.fillRect(vis.x0, 170, vis.x1 - vis.x0, 26);
+  g.fillStyle = pal.route; g.fillRect(vis.x0, 196, vis.x1 - vis.x0, 1400);
+  g.fillStyle = "rgba(255,255,255,.75)";
+  const pas2 = 420, dep2 = -((dist * 1.25 % pas2) + pas2) % pas2;
+  for (let x = Math.floor((vis.x0 - dep2) / pas2) * pas2 + dep2; x < vis.x1; x += pas2) g.fillRect(x, 330, 200, 18);
+  g.restore();
+}
+function visible() {                            // zone du monde visible à l'écran
+  const m = g.getTransform().inverse(), a = m.transformPoint({ x: 0, y: 0 }), b = m.transformPoint({ x: W, y: H });
+  return { x0: Math.min(a.x, b.x) - 20, x1: Math.max(a.x, b.x) + 20, y0: a.y, y1: b.y };
+}
+function pave(liste, long, off, vis, f) {
+  const k0 = Math.floor((vis.x0 + off) / long) - 1, k1 = Math.floor((vis.x1 + off) / long) + 1;
+  for (let k = k0; k <= k1; k++) for (const b of liste) {
+    const X = b.x + k * long - off;
+    if (X + b.w < vis.x0 || X > vis.x1) continue;
+    f({ ...b, X });
+  }
+}
+function facade(b, pal, V) {
+  const x = b.X, top = SOL - b.h;
+  g.fillStyle = b.c; g.fillRect(x, top, b.w, b.h);
+  g.fillStyle = shade(b.c, -.12); g.fillRect(x - 6, top - 22, b.w + 12, 26);    // corniche
+  g.fillStyle = shade(b.c, -.06); g.fillRect(x, top, 10, b.h);
+  const rdc = b.boutique ? 250 : 0, cols = Math.max(2, Math.floor(b.w / 115)), lx = b.w / cols;
+  let n = Math.floor(b.x / 37);
+  for (let y = top + 70; y < SOL - rdc - 150; y += 165) for (let i = 0; i < cols; i++) {
+    const fx = x + i * lx + lx / 2 - 30, allume = pal.allumee && V.lum[(n++) % 400] < .55;
+    g.fillStyle = allume ? pal.allumee : pal.fenetre; g.fillRect(fx, y, 60, 96);
+    if (!allume) { g.fillStyle = pal.reflet; g.beginPath(); g.moveTo(fx, y + 60); g.lineTo(fx + 36, y); g.lineTo(fx + 52, y); g.lineTo(fx, y + 86); g.fill(); }
+    g.fillStyle = shade(b.c, -.18); g.fillRect(fx - 8, y + 96, 76, 10);
+  }
+  if (b.boutique) {
+    const yv = SOL - 215;
+    g.fillStyle = pal.allumee ? "#ffe3a8" : shade(pal.fenetre, .15); g.fillRect(x + 30, yv, b.w - 140, 200);
+    g.fillStyle = shade(b.c, -.35); g.fillRect(x + b.w - 92, yv - 10, 64, 210);
+    const ys = SOL - 262, bandes = Math.floor((b.w - 20) / 44);                 // store rayé
+    for (let i = 0; i < bandes; i++) {
+      g.fillStyle = i % 2 ? "#ffffff" : b.store;
+      g.beginPath(); g.moveTo(x + 10 + i * 44, ys); g.lineTo(x + 54 + i * 44, ys); g.lineTo(x + 54 + i * 44, ys + 52); g.arc(x + 32 + i * 44, ys + 52, 22, 0, Math.PI); g.fill();
+    }
+  }
+  if (pal.lampe && b.g < .6) {
+    const lx2 = x + b.w * .5;
+    g.fillStyle = "#1f1d2b"; g.fillRect(lx2 - 6, SOL - 520, 12, 520);
+    const h = g.createRadialGradient(lx2, SOL - 520, 4, lx2, SOL - 520, 170);
+    h.addColorStop(0, "rgba(255,226,160,.95)"); h.addColorStop(.2, "rgba(255,210,140,.45)"); h.addColorStop(1, "rgba(255,200,120,0)");
+    g.fillStyle = h; g.fillRect(lx2 - 180, SOL - 700, 360, 360);
+    rond(lx2, SOL - 520, 18, "#fff3cf");
+  }
+}
+
+/* ------------------------------------------------------------ personnage (de profil, marche vers la droite) */
+const CUISSE = 200, TIBIA = 195, CHEVILLE = 46, BUSTE = 290, HB = 150, AVB = 138, TETE_RX = 70, TETE_RY = 80;
+const PERIODE = 1.05;                           // durée de deux pas (s)
+const VITESSE = 2 * 2 * (CUISSE + TIBIA) * Math.sin(24 * D) / PERIODE;   // vitesse du sol pour que les pieds ne glissent pas
+
+function jambe(psi) {
+  const th = 24 * D * Math.sin(psi);
+  const k = (5 + 55 * Math.pow(Math.max(0, Math.cos(psi + Math.PI / 4)), 1.5)) * D;
+  const ti = th - k;
+  const kx = CUISSE * Math.sin(th), ky = CUISSE * Math.cos(th);
+  return { th, ti, kx, ky, ax: kx + TIBIA * Math.sin(ti), ay: ky + TIBIA * Math.cos(ti), rot: clamp(-ti * .65, -20 * D, 30 * D) };
+}
+function bras(psi) {
+  const a = 22 * D * Math.sin(psi), f = a + (16 + 28 * Math.max(0, Math.sin(psi))) * D;
+  const ex = HB * Math.sin(a), ey = HB * Math.cos(a);
+  return { a, f, ex, ey, hx: ex + AVB * Math.sin(f), hy: ey + AVB * Math.cos(f) };
+}
+function torsePts(genre, ample, bas) {           // silhouette du buste (repère : hanche en 0,0)
+  const k = ample;
+  const p = genre === "f"
+    ? [[52 * k, bas], [18, bas + 3], [-22, bas + 3], [-60 * k, bas], [-62 * k, -40], [-50 * k, -130], [-56 * k, -230], [-36, -286], [30, -292], [56 * k, -262], [70 * k, -210], [52 * k, -150], [44 * k, -110], [52 * k, -40]]
+    : [[50 * k, bas], [18, bas + 3], [-22, bas + 3], [-58 * k, bas], [-64 * k, -110], [-60 * k, -232], [-36, -288], [32, -292], [58 * k, -252], [58 * k, -150], [52 * k, -40]];
+  return p;
+}
+function motifRemplissage(col, motif, second) {
+  if (!motif) return col;
+  const c = document.createElement("canvas"), x = c.getContext("2d");
+  if (motif === "carreaux") {
+    c.width = c.height = 64; x.fillStyle = col; x.fillRect(0, 0, 64, 64);
+    x.fillStyle = "rgba(0,0,0,.28)"; x.fillRect(0, 22, 64, 20); x.fillRect(22, 0, 20, 64);
+    x.fillStyle = "rgba(255,255,255,.22)"; x.fillRect(0, 52, 64, 4); x.fillRect(52, 0, 4, 64);
+  } else {
+    c.width = c.height = 40; x.fillStyle = col; x.fillRect(0, 0, 40, 40);
+    x.fillStyle = second || (lum(col) > .5 ? "#1f2a44" : "#f1eee6"); x.fillRect(0, 22, 40, 14);
+  }
+  return g.createPattern(c, "repeat");
+}
+
+function perso(p, t, x, y, s) {
+  const phi = 2 * Math.PI * t / PERIODE + p.phase;
+  const L = [jambe(phi), jambe(phi + Math.PI)];        // 0 = jambe proche
+  const A = [bras(phi + Math.PI), bras(phi)];          // 0 = bras proche
+  const hanche = -(Math.max(L[0].ay, L[1].ay) + CHEVILLE);
+  g.save(); g.translate(x, y); g.scale(s * p.taille, s * p.taille);
+  ovale(10, 6, 150, 20, "rgba(0,0,0,.16)");
+  g.translate(0, hanche);
+  const haut = p.haut, veste = p.veste;
+  const manche = veste && !veste.sansManches ? { col: veste.col, long: "longues", sous: veste.sous, motif: "" }
+                                             : { col: haut.col, long: haut.manches, sous: haut.sous, motif: haut.motif, second: haut.second };
+  // --- côté éloigné
+  dessineBras(p, A[1], manche, true);
+  dessineJambe(p, L[1], true);
+  // sac à dos (derrière le buste)
+  if (p.acc.sacados) { g.save(); g.rotate(4 * D); rr(-132, -268, 84, 214, 30); g.fillStyle = p.acc.sacados.col; g.fill(); rr(-142, -150, 40, 86, 14); g.fillStyle = shade(p.acc.sacados.col, -.18); g.fill(); g.restore(); }
+  // capuche
+  if (!veste && haut.sous === "hoodie") { lisse([[-66, -262], [-78, -318], [-50, -350], [-6, -336], [8, -292]]); g.fillStyle = shade(haut.col, -.12); g.fill(); }
+  dessineJambe(p, L[0], false);
+  if (p.bas.sous === "jupe") jupe(p, phi);
+  // --- buste
+  g.save(); g.rotate(3 * D);
+  if (p.robe) robe(p, phi);
+  else {
+    const ample = { pull: 1.06, sweat: 1.08, hoodie: 1.08, chemise: 1.02, polo: 1.0, tee: 1.0, maillot: 1.02, debardeur: .96 }[haut.sous] || 1;
+    lisse(torsePts(p.genre, ample, 18));
+    g.fillStyle = motifRemplissage(haut.col, haut.motif, haut.second); g.fill();
+    g.save(); g.clip();
+    if (["pull", "sweat", "hoodie"].includes(haut.sous)) { g.fillStyle = shade(haut.col, -.14); g.fillRect(-90, -4, 200, 24); }
+    g.fillStyle = "rgba(0,0,0,.07)"; g.fillRect(-90, -300, 40, 330);                       // ombre du dos
+    g.restore();
+    if (haut.sous === "polo" || haut.sous === "chemise") { lisse([[8, -302], [44, -290], [30, -268], [14, -276]]); g.fillStyle = shade(haut.col, -.16); g.fill(); }
+    if (haut.sous === "chemise") for (let yb = -250; yb < 0; yb += 50) rond(47, yb, 4.5, shade(haut.col, -.3));
+    if (haut.sous === "polo") for (let yb = -262; yb < -200; yb += 26) rond(40, yb, 4, shade(haut.col, -.3));
+    if (!veste && haut.sous === "hoodie") { trait(32, -280, 40, -214, 5, "#f2f2f2"); trait(44, -282, 52, -218, 5, "#f2f2f2"); }
+    if (haut.sous === "maillot") { g.save(); lisse(torsePts(p.genre, ample, 18)); g.clip(); g.fillStyle = haut.second || "#ffffff"; g.fillRect(-12, -300, 26, 330); g.restore(); }
+  }
+  if (veste) dessineVeste(p, veste);
+  if (p.acc.sac) { trait(-34, -262, 44, -70, 9, shade(p.acc.sac.col, -.25)); rr(28, -96, 88, 72, 16); g.fillStyle = p.acc.sac.col; g.fill(); g.fillStyle = shade(p.acc.sac.col, -.2); g.fillRect(28, -82, 88, 8); }
+  if (p.acc.sacados) { lisse([[-40, -276], [8, -284], [30, -250], [26, -150], [14, -150], [16, -246], [-2, -268], [-40, -262]]); g.fillStyle = shade(p.acc.sacados.col, -.25); g.fill(); }
+  // cou + tête
+  rr(-4, -322, 40, 50, 16); g.fillStyle = shade(p.peau, -.08); g.fill();
+  tete(p, 16, -392, phi, t);
+  if (p.acc.echarpe) echarpe(p.acc.echarpe, phi);
+  g.restore();
+  // --- côté proche
+  dessineBras(p, A[0], manche, false);
+  g.restore();
+}
+
+function dessineJambe(p, L, loin) {
+  const k = loin ? -.2 : 0, peau = shade(p.peau, k - .04), b = p.bas;
+  const col = shade(b.col, k), larg = { legging: [62, 52], jogging: [80, 66], cargo: [84, 70], short: [86, 62] }[b.sous] || [78, 64];
+  const jambesNues = p.robe || b.sous === "jupe" || b.sous === "short";
+  if (jambesNues) { trait(0, 0, L.kx, L.ky, 66, peau); trait(L.kx, L.ky, L.ax, L.ay, 56, peau); }
+  if (b.sous === "short" && !p.robe) {
+    trait(0, -10, L.kx * .78, L.ky * .78, larg[0], col);
+  } else if (!jambesNues) {
+    trait(0, -10, L.kx, L.ky, larg[0], col);
+    const fx = L.kx + (L.ax - L.kx) * .9, fy = L.ky + (L.ay - L.ky) * .9;
+    trait(L.kx, L.ky, fx, fy, larg[1], col);
+    if (b.sous === "jogging") trait(L.kx + (L.ax - L.kx) * .8, L.ky + (L.ay - L.ky) * .8, fx, fy, larg[1] - 6, shade(col, -.18));
+    if (b.sous === "cargo") { g.save(); g.translate(L.kx * .55, L.ky * .55); g.rotate(-L.th); rr(-4, -26, 44, 56, 8); g.fillStyle = shade(col, -.12); g.fill(); g.restore(); }
+  }
+  chaussure(p.chaussures, L.ax, L.ay, L.rot, loin);
+}
+
+function chaussure(c, x, y, rot, loin) {
+  const k = loin ? -.2 : 0, up = shade(c.col, k), sem = shade(c.semelle, k);
+  g.save(); g.translate(x, y); g.rotate(rot);
+  if (c.sous === "boot") {
+    lisse([[-40, 34], [-44, -40], [-30, -66], [20, -64], [26, -10], [64, 4], [96, 24], [100, 36], [40, 38]]);
+    g.fillStyle = up; g.fill();
+    rr(-50, 30, 156, 18, 8); g.fillStyle = sem; g.fill();
+    trait(18, -50, 18, -6, 4, shade(up, -.25));
+  } else if (c.sous === "mocc") {
+    lisse([[-42, 34], [-44, 4], [-30, -16], [10, -14], [50, 0], [90, 18], [98, 34], [40, 38]]);
+    g.fillStyle = up; g.fill();
+    g.strokeStyle = shade(up, -.25); g.lineWidth = 3; g.setLineDash([7, 6]);
+    g.beginPath(); g.moveTo(14, -10); g.quadraticCurveTo(54, -6, 76, 14); g.stroke(); g.setLineDash([]);
+    rr(-50, 30, 154, 18, 9); g.fillStyle = sem; g.fill();
+  } else if (c.sous === "claquette") {
+    rr(-48, 30, 150, 16, 8); g.fillStyle = sem; g.fill();
+    lisse([[0, 32], [6, 4], [60, 6], [74, 32]]); g.fillStyle = up; g.fill();
+  } else {
+    lisse([[-44, 32], [-48, 4], [-36, -24], [-6, -28], [24, -16], [56, 0], [90, 16], [102, 30], [60, 36], [0, 36]]);
+    g.fillStyle = up; g.fill();
+    if (c.detail) { lisse([[-30, 14], [6, -4], [52, 10], [70, 26], [30, 22]]); g.fillStyle = shade(c.detail, k); g.globalAlpha = .9; g.fill(); g.globalAlpha = 1; }
+    lisse([[-46, 22], [-48, 4], [-36, -22], [-28, -6], [-30, 24]]); g.fillStyle = shade(up, -.1); g.fill();   // talon
+    for (let i = 0; i < 3; i++) trait(4 + i * 15, -16 + i * 7, 12 + i * 15, -8 + i * 7, 5, shade(up, lum(up) > .5 ? -.35 : .45));
+    rr(-52, 28, 160, 20, 10); g.fillStyle = sem; g.fill();
+    g.fillStyle = shade(c.semelle, -.18 + k); g.fillRect(-48, 42, 150, 5);
+  }
+  g.restore();
+}
+
+function dessineBras(p, A, m, loin) {
+  const k = loin ? -.2 : 0, peau = shade(p.peau, k - .02);
+  g.save(); g.rotate(3 * D); g.translate(4, -256);
+  const coude = [A.ex, A.ey], main = [A.hx, A.hy];
+  trait(0, 0, coude[0], coude[1], 46, peau); trait(coude[0], coude[1], main[0], main[1], 40, peau);
+  const fill = m.motif ? motifRemplissage(shade(m.col, k), m.motif, m.second) : shade(m.col, k);
+  const ep = m.sous === "doudoune" ? 66 : 56;
+  if (m.long === "courtes") trait(0, 0, coude[0] * .55, coude[1] * .55, ep + 4, fill);
+  else if (m.long === "longues") {
+    const pc = [coude[0] + (main[0] - coude[0]) * .8, coude[1] + (main[1] - coude[1]) * .8];
+    trait(0, 0, coude[0], coude[1], ep, fill); trait(coude[0], coude[1], pc[0], pc[1], ep - 6, fill);
+    if (["pull", "sweat", "hoodie", "blouson", "polaire", "doudoune"].includes(m.sous))
+      trait(coude[0] + (main[0] - coude[0]) * .7, coude[1] + (main[1] - coude[1]) * .7, pc[0], pc[1], ep - 8, shade(m.col, k - .14));
+  }
+  const gants = p.acc.gants;
+  rond(main[0], main[1], 23, gants ? shade(gants.col, k) : peau);
+  g.restore();
+}
+
+function dessineVeste(p, v) {
+  const ourlet = { manteau: 170, doudoune: 40, blouson: 10, polaire: 26, veste: 40 }[v.sous] ?? 30;
+  const ample = v.sous === "doudoune" ? 1.2 : 1.1;
+  const pts = torsePts(p.genre, ample, ourlet).map(([x, y]) => [x > 0 ? x - 18 : x - 4, y - (y < -280 ? 8 : 0)]);
+  lisse(pts); g.fillStyle = v.col; g.fill();
+  g.save(); g.clip();
+  g.fillStyle = "rgba(0,0,0,.08)"; g.fillRect(-100, -320, 44, 520);
+  if (v.sous === "doudoune") { g.strokeStyle = shade(v.col, -.2); g.lineWidth = 4; for (let y = -250; y < ourlet; y += 48) { g.beginPath(); g.moveTo(-100, y); g.quadraticCurveTo(0, y + 10, 100, y); g.stroke(); } }
+  if (v.sous === "blouson") { g.fillStyle = shade(v.col, -.15); g.fillRect(-100, ourlet - 22, 200, 30); }
+  g.restore();
+  // fermeture éclair + col
+  const front = pts.filter(([x, y]) => x > 0 && y > -270 && y < ourlet);
+  g.strokeStyle = shade(v.col, lum(v.col) > .4 ? -.3 : .35); g.lineWidth = 4; g.beginPath();
+  front.sort((a, b) => a[1] - b[1]).forEach(([x, y], i) => (i ? g.lineTo(x - 8, y) : g.moveTo(x - 8, y))); g.stroke();
+  lisse([[-34, -300], [-8, -328], [30, -312], [44, -284], [10, -282]]); g.fillStyle = shade(v.col, -.14); g.fill();
+}
+
+function robe(p, phi) {
+  const r = p.robe, s = Math.sin(phi) * 10;
+  lisse([[48, 20], [62, 160 + s], [100, 250 + s], [-8, 262], [-110, 246 - s], [-74, 150 - s], [-58, 20], [-50, -130], [-56, -230], [-36, -286], [30, -292], [56, -262], [70, -210], [52, -150], [42, -110], [46, -40]]);
+  g.fillStyle = motifRemplissage(r.col, r.motif); g.fill();
+  g.fillStyle = shade(r.col, -.15); g.fillRect(-52, -128, 100, 14);
+}
+function jupe(p, phi) {
+  const s = Math.sin(phi) * 8;
+  lisse([[52, -20], [96 + s, 210], [-4, 222], [-104 - s, 206], [-62, -20], [0, -26]]);
+  g.fillStyle = p.bas.col; g.fill();
+}
+
+function tete(p, cx, cy, phi, t) {
+  g.save(); g.translate(cx, cy);
+  const ch = p.cheveux;
+  if (p.coiffure === "queue") {                   // queue de cheval qui balance
+    g.save(); g.translate(-62, -40); g.rotate(Math.sin(phi * 2) * 10 * D + 20 * D);
+    lisse([[0, -14], [-30, 10], [-40, 70], [-24, 120], [-8, 70], [10, 8]]); g.fillStyle = ch; g.fill(); g.restore();
+  }
+  if (p.coiffure === "carre") { lisse([[-74, -20], [-86, 40], [-70, 88], [-20, 92], [-10, 20]]); g.fillStyle = ch; g.fill(); }
+  ovale(0, 0, TETE_RX, TETE_RY, p.peau);
+  lisse([[60, -6], [80, 10], [74, 26], [60, 24]]); g.fillStyle = p.peau; g.fill();   // nez
+  ovale(40, -6, 7.5, 10, "#262224");                                                  // oeil
+  trait(30, -30, 52, -28, 6, shade(ch, .05));                                         // sourcil
+  g.strokeStyle = shade(p.peau, -.45); g.lineWidth = 5; g.lineCap = "round";
+  g.beginPath(); g.arc(46, 30, 14, .25 * Math.PI, .65 * Math.PI); g.stroke();          // sourire
+  if (p.genre === "f") rond(30, 22, 13, "rgba(255,110,110,.22)");
+  // cheveux (dessus)
+  g.fillStyle = ch;
+  if (p.coiffure === "court") lisse([[50, -50], [62, -74], [30, -98], [-20, -102], [-60, -78], [-76, -34], [-70, 14], [-52, 20], [-34, -6], [-8, -10], [0, -34], [24, -50]]);
+  else if (p.coiffure === "boucle") { for (const [x, y, r] of [[-60, -40, 26], [-44, -70, 28], [-10, -86, 28], [24, -80, 26], [50, -60, 22], [-70, -8, 22]]) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); } lisse([[54, -50], [-8, -60], [-62, -20], [-60, -60], [0, -88]]); }
+  else lisse([[54, -52], [58, -76], [26, -100], [-24, -104], [-64, -80], [-80, -34], [-76, 12], [-56, 18], [-36, -6], [-6, -16], [10, -42], [34, -56]]);
+  g.fill();
+  ovale(-14, 10, 11, 16, shade(p.peau, -.1));                                        // oreille
+  const a = p.acc;
+  if (a.bonnet) {
+    const c = a.bonnet.col;
+    lisse([[70, -30], [58, -74], [16, -104], [-36, -100], [-74, -66], [-88, -20], [-80, 4], [-30, -16], [30, -30]]); g.fillStyle = c; g.fill();
+    lisse([[-86, -10], [-80, 10], [-20, -10], [40, -26], [74, -22], [70, -44], [20, -52], [-40, -38]]); g.fillStyle = shade(c, -.15); g.fill();
+    rond(-30, -112, 22, shade(c, .12));
+  }
+  if (a.casquette) {
+    const c = a.casquette.col;
+    lisse([[70, -36], [56, -74], [14, -100], [-40, -94], [-74, -60], [-80, -24], [0, -34]]); g.fillStyle = c; g.fill();
+    lisse([[56, -40], [136, -32], [132, -18], [60, -22]]); g.fillStyle = shade(c, -.18); g.fill();
+  }
+  if (a.bob) {
+    const c = a.bob.col;
+    lisse([[66, -36], [52, -84], [0, -104], [-52, -90], [-74, -44]]); g.fillStyle = c; g.fill();
+    lisse([[-104, -30], [-60, -50], [40, -54], [104, -38], [90, -24], [0, -36], [-90, -14]]); g.fillStyle = shade(c, -.12); g.fill();
+  }
+  if (a.lunettes) { rr(26, -20, 50, 26, 10); g.fillStyle = shade(a.lunettes.col, -.4); g.fill(); trait(26, -10, -6, -8, 4, shade(a.lunettes.col, -.4)); }
+  g.restore();
+}
+
+function echarpe(e, phi) {
+  const c = e.col, f = Math.sin(phi * 2) * 6;
+  lisse([[-30, -286], [-26, -268], [20, -268], [52, -280], [48, -306], [10, -312], [-26, -306]]); g.fillStyle = c; g.fill();
+  lisse([[-26, -286], [-52 + f, -220], [-60 + f * 1.6, -150], [-34 + f, -152], [-24 + f * .5, -222], [-6, -280]]); g.fillStyle = shade(c, -.12); g.fill();
+  g.strokeStyle = shade(c, -.25); g.lineWidth = 4; g.beginPath(); g.moveTo(-60 + f * 1.6, -150); g.lineTo(-34 + f, -152); g.stroke();
+}
+
+/* ------------------------------------------------------------ éléments graphiques */
+function carte(img, x, y, w, h, rot = 0, ombre = true) {
+  g.save(); g.translate(x + w / 2, y + h / 2); g.rotate(rot * D);
+  if (ombre) { g.shadowColor = "rgba(0,0,0,.28)"; g.shadowBlur = 40; g.shadowOffsetY = 16; }
+  rr(-w / 2, -h / 2, w, h, Math.min(w, h) * .07); g.fillStyle = "#fff"; g.fill();
+  g.shadowColor = "transparent";
+  if (img && img.naturalWidth) {
+    const pad = Math.min(w, h) * .06, k = Math.min((w - 2 * pad) / img.naturalWidth, (h - 2 * pad) / img.naturalHeight);
+    const iw = img.naturalWidth * k, ih = img.naturalHeight * k;
+    g.save(); rr(-w / 2, -h / 2, w, h, Math.min(w, h) * .07); g.clip();
+    g.drawImage(img, -iw / 2, -ih / 2, iw, ih); g.restore();
+  } else {
+    police(h * .3); g.fillStyle = "#222"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText((P.marque || P.nom)[0] || "?", 0, 0);
+  }
+  g.restore();
+}
+function sticker(x, y, r, txt, p, rot = 12) {
+  if (p <= 0) return;
+  const s = p < 1 ? lerp(2.4, 1, eOut(p)) : 1;
+  g.save(); g.translate(x, y); g.rotate((rot - (1 - p) * 30) * D); g.scale(s, s); g.globalAlpha = clamp(p * 3);
+  g.beginPath();
+  for (let i = 0; i < 28; i++) { const a = i / 28 * 2 * Math.PI, rr2 = i % 2 ? r * .86 : r; g.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2); }
+  g.closePath(); g.fillStyle = P.jaune; g.fill(); g.lineWidth = 8; g.strokeStyle = "#111"; g.stroke();
+  const taille = ajuste(txt, r * 1.45, r * .62); g.fillStyle = "#111"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(txt, 0, taille * .04);
+  g.restore();
+}
+function ruban(txt, x, y, size, fond, encre, p, rot = -2, maxW = 900) {
+  if (p <= 0) return 0;
+  size = ajuste(txt, maxW - size * .7, size);
+  const w = g.measureText(txt).width + size * .7, h = size * 1.32;
+  g.save(); g.translate(x, y); g.rotate(rot * D); g.scale(clamp(eBack(p), 0, 1.2), 1);
+  g.fillStyle = fond; g.fillRect(0, -h / 2, w, h);
+  g.fillStyle = encre; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(txt, size * .35, size * .05);
+  g.restore();
+  return w;
+}
+function texteCentre(txt, y, size, col, fam = "Anton", poids = "", maxW = 920) {
+  ajuste(txt, maxW, size, fam, poids); g.fillStyle = col; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(txt, W / 2, y);
+}
+
+/* ------------------------------------------------------------ scènes */
+const SCENES = [["accroche", 0, 2.4], ["rue1", 2.4, 6.1], ["rue2", 6.1, 9.2], ["prix", 9.2, 12.0], ["fin", 12.0, 13.4]];
+const DUREE = 13.4;
+
+function draw(t) {
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const sc = SCENES.find(([, a, b]) => t >= a && t < b) || SCENES[SCENES.length - 1];
+  const lt = t - sc[1];
+  ({ accroche, rue1, rue2, prix, fin })[sc[0]](lt, sc[2] - sc[1]);
+  for (const [, a] of SCENES.slice(1)) if (Math.abs(t - a) < .22) volet((t - a + .22) / .44);
+}
+
+function volet(p) {                              // transition : bande diagonale qui balaie l'écran
+  const cx = lerp(-1500, W + 1500, eInOut(p)), dx = Math.tan(16 * D) * H;
+  for (const [dec, col] of [[90, P.jaune], [0, "#111"]]) {
+    const x = cx + (col === "#111" ? 0 : -dec);
+    g.fillStyle = col; g.beginPath();
+    g.moveTo(x - 1150, 0); g.lineTo(x + 1150, 0); g.lineTo(x + 1150 - dx, H); g.lineTo(x - 1150 - dx, H); g.closePath(); g.fill();
+  }
+}
+
+function accroche(t) {
+  g.fillStyle = P.accent; g.fillRect(0, 0, W, H);
+  g.save(); g.fillStyle = "rgba(0,0,0,.08)"; g.translate(-((t * 90) % 160), 0);
+  for (let x = -400; x < W + 600; x += 160) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 70, 0); g.lineTo(x + 70 - 600, H); g.lineTo(x - 600, H); g.fill(); }
+  g.restore();
+  // bandeau du haut
+  const pb = eOut(prog(t, 0, .35));
+  g.save(); g.translate(0, lerp(-200, 0, pb));
+  police(70); const txt = "PROMO DU JOUR", w = g.measureText(txt).width + 80;
+  rr(W / 2 - w / 2, 160, w, 104, 52); g.fillStyle = "#111"; g.fill();
+  g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(txt, W / 2, 214);
+  g.restore();
+  // la vraie photo
+  const pc = prog(t, .08, .6), sc = eBack(pc);
+  if (pc > 0) { g.save(); g.translate(W / 2, 770); g.scale(sc, sc); g.rotate(Math.sin(t * 2.2) * 1.4 * D); carte(P.img, -380, -360, 760, 720, -2); g.restore(); }
+  sticker(850, 470, 150, `-${P.remise}%`, prog(t, .55, .85), 12);
+  // marque + nom
+  const pm = eOut(prog(t, .35, .75));
+  g.save(); g.globalAlpha = pm; g.translate(0, lerp(80, 0, pm));
+  texteCentre(P.marque || P.nom.toUpperCase(), 1290, 150, "#fff");
+  if (P.marque) {
+    police(62, "Inter", 800); const lignes = coupe(P.nom, 900, 2);
+    g.fillStyle = "#fff"; g.textAlign = "center"; lignes.forEach((l, i) => g.fillText(l, W / 2, 1405 + i * 74));
+  }
+  g.restore();
+}
+
+function camera(fx, fy, z, cx, cy) { return () => { g.translate(cx, cy); g.scale(z, z); g.translate(-fx, -fy); }; }
+
+function rue1(t, d) {
+  const p = P.persos[0], dist = 900 + t * VITESSE;
+  const cam = camera(80, 0, lerp(.98, 1.05, eInOut(t / d)), W / 2, 1540);
+  decor(VILLE_JOUR, cam, dist);
+  g.save(); cam(); perso(p, t + 2.4, 0, 0, 1); g.restore();
+  ruban(P.marque || P.nom.toUpperCase(), 64, 250, 92, "#111", "#fff", prog(t, .15, .45), -3, 620);
+  ruban(`EN PROMO À -${P.remise}%`, 64, 372, 64, P.jaune, "#111", prog(t, .3, .6), -3, 620);
+  miniCarte(t, .5);
+}
+function miniCarte(t, debut) {
+  const pc = prog(t, debut, debut + .4);
+  if (pc <= 0) return;
+  const s = eBack(pc);
+  g.save(); g.translate(860, 560); g.scale(s, s);
+  carte(P.img, -150, -150, 300, 300, 5);
+  g.rotate(5 * D); police(34, "Inter", 800); const txt = "LE VRAI PRODUIT", w = g.measureText(txt).width + 36;
+  rr(-w / 2, 150, w, 54, 27); g.fillStyle = "#111"; g.fill();
+  g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(txt, 0, 178);
+  g.restore();
+}
+const FOCUS = { chaussures: [40, -40, 2.1, 1.15], bas: [20, -250, 1.45, 1.05], haut: [30, -560, 1.75, 1.0], veste: [30, -520, 1.55, 1.0],
+                ensemble: [30, -430, 1.15, 1.05], robe: [20, -420, 1.25, 1.05], accessoire: [30, -760, 1.9, .95] };
+function rue2(t, d) {
+  const p = P.persos[1], dist = 400 + t * VITESSE;
+  let [fx, fy, z, cyk] = FOCUS[P.a.type] || FOCUS.haut;
+  if (P.a.type === "accessoire" && (P.a.acc.includes("sac") || P.a.acc.includes("sacados"))) [fx, fy, z] = [-20, -330, 1.5];
+  if (P.a.type === "accessoire" && P.a.acc[0] === "gants") [fx, fy, z] = [10, -380, 1.6];
+  const zz = lerp(z * .82, z, eInOut(t / d));
+  const cam = camera(fx + 40, fy, zz, W / 2, 1060 * cyk);
+  decor(VILLE_SOIR, cam, dist);
+  g.save(); cam(); perso(p, t + 6.1, 0, 0, 1); g.restore();
+  ruban(euros(P.d.prix), 64, 250, 120, P.jaune, "#111", prog(t, .15, .45), -3, 600);
+  if (P.d.ancien_prix) ruban(`AU LIEU DE ${euros(P.d.ancien_prix)}`, 64, 392, 58, "#111", "#fff", prog(t, .3, .6), -3, 600);
+  miniCarte(t, .5);
+}
+
+function prix(t, d) {
+  g.fillStyle = "#f5f1e8"; g.fillRect(0, 0, W, H);
+  const pm = eOut(prog(t, 0, .35));
+  g.save(); g.globalAlpha = pm;
+  texteCentre(P.marque || P.nom.toUpperCase(), 230, 96, "#111");
+  if (P.marque) { police(46, "Inter", 700); g.fillStyle = "#444"; g.textAlign = "center"; g.fillText(coupe(P.nom, 860, 1)[0], W / 2, 312); }
+  g.restore();
+  const pc = eBack(prog(t, .05, .5));
+  g.save(); g.translate(W / 2, 670); g.scale(pc * (1 + t * .02), pc * (1 + t * .02)); carte(P.img, -360, -300, 720, 600, 0); g.restore();
+  sticker(880, 470, 124, `-${P.remise}%`, prog(t, .45, .75), 14);
+  if (P.jour) { police(30, "Inter", 600); g.fillStyle = "#777"; g.textAlign = "center"; g.fillText(`Prix vu le ${P.jour}, il peut changer à tout moment`, W / 2, 1022); }
+  // ancien prix barré
+  if (P.d.ancien_prix) {
+    const pa = prog(t, .35, .6); g.save(); g.globalAlpha = pa;
+    police(84, "Anton"); const txt = euros(P.d.ancien_prix), w = g.measureText(txt).width;
+    g.fillStyle = "#8a8a8a"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(txt, W / 2, 1120);
+    const pb = eOut(prog(t, .6, .85));
+    if (pb > 0) trait(W / 2 - w / 2 - 14, 1136, W / 2 - w / 2 - 14 + (w + 28) * pb, 1104, 12, P.accent);
+    g.restore();
+  }
+  // nouveau prix qui descend
+  const pn = prog(t, .75, 1.45);
+  if (pn > 0) {
+    const v = pn < 1 && P.d.ancien_prix ? Math.round(lerp(P.d.ancien_prix, P.d.prix, eOut(pn))) : P.d.prix;
+    const s = pn < 1 ? 1 : 1 + .18 * Math.max(0, 1 - (t - 1.45) * 5);
+    g.save(); g.translate(W / 2, 1310); g.scale(s, s);
+    ajuste(euros(v), 900, 250); g.fillStyle = P.accent; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(euros(v), 0, 0);
+    g.restore();
+  }
+  if (P.d.code) {
+    const pk = eBack(prog(t, 1.5, 1.85));
+    if (pk > 0) { g.save(); g.translate(W / 2, 1500); g.scale(pk, pk); police(54, "Inter", 800); const txt = `AVEC LE CODE ${P.d.code}`, w = g.measureText(txt).width + 70;
+      rr(-w / 2, -48, w, 96, 48); g.fillStyle = "#111"; g.fill(); g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(txt, 0, 2); g.restore(); }
+  }
+}
+
+function fin(t, d) {
+  g.fillStyle = "#111"; g.fillRect(0, 0, W, H);
+  const p1 = eBack(prog(t, 0, .35));
+  g.save(); g.translate(W / 2, 560); g.scale(p1, p1); g.translate(-W / 2, 0); texteCentre("ABONNE-TOI", 0, 190, "#fff"); g.restore();
+  g.save(); g.globalAlpha = prog(t, .2, .5); texteCentre("UNE PROMO MODE CHAQUE JOUR", 720, 64, P.jaune, "Inter", "900"); g.restore();
+  g.fillStyle = "#333"; g.fillRect(140, 1330, W - 280, 6);
+  perso(P.persos[0], t + 12, 400, 1330, .52);
+  perso(P.persos[1], t + 12.3, 660, 1330, .52);
+  if (P.jour) { g.save(); g.globalAlpha = .75; police(30, "Inter", 500); g.fillStyle = "#ddd"; g.textAlign = "center"; g.fillText(`Prix constaté le ${P.jour}. Il peut changer à tout moment.`, W / 2, 1420); g.restore(); }
+}
+
+/* ------------------------------------------------------------ interface pour le script */
+window.setup = async function (d) {
+  await Promise.all([document.fonts.load("100px Anton"), document.fonts.load("800 50px Inter"), document.fonts.load("500 50px Inter"), document.fonts.load("900 50px Inter")]);
+  let img = null;
+  if (d.image) { img = new Image(); img.src = d.image; try { await img.decode(); } catch (e) { img = null; } }
+  prepare(d, img);
+  return { images: Math.round(DUREE * FPS), fps: FPS, analyse: { type: P.a.type, sous: P.a.sous, couleur: P.col, genres: P.a.genres, nom: P.nom } };
+};
+window.frame = function (i, q = .92) { draw(i / FPS); return cv.toDataURL("image/jpeg", q); };
+window.dessine = t => draw(t);
+
+if (/demo/.test(location.search)) {
+  const c = document.createElement("canvas"); c.width = c.height = 400; const x = c.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, 400, 400); x.fillStyle = "#2b4f8a"; x.beginPath(); x.roundRect(80, 60, 240, 280, 40); x.fill();
+  setup({ titre: "Pull Lacoste en coton - tailles S à 4XL", marque: "Lacoste", prix: 69.95, ancien_prix: 110, remise_pct: 36, code: "", jour: "2026-12-09", image: c.toDataURL() })
+    .then(() => { const t0 = performance.now(); const boucle = () => { draw(((performance.now() - t0) / 1000) % DUREE); requestAnimationFrame(boucle); }; boucle(); });
+}
+</script>
+</body>
+</html>

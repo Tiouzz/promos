@@ -287,8 +287,10 @@ def main():
 
     jour = dt.datetime.now(PARIS).date().isoformat()
     grille = planche(ok, os.path.join(R, "img", f"{jour}.jpg"))
-    for d in ok:
-        d.pop("image_src", None)
+    for d in ok:                              # photo en grand format pour les vidéos
+        src = d.pop("image_src", "") or ""
+        d["image"] = (src.replace("w=384", "w=828").replace("/re/300x300/qt/60/", "/re/768x768/qt/70/")
+                      if src.startswith("https://") else "")
 
     with open(os.path.join(R, "data", f"{jour}.json"), "w", encoding="utf-8") as f:
         json.dump({"jour": jour, "genere_a": dt.datetime.now(PARIS).isoformat(timespec="minutes"),

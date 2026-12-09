@@ -17,3 +17,16 @@ Sur chaque promo, il génère les instructions à coller dans les outils d'IA, a
 2. **3 plans vidéo** (accroche, détail, dos) pour Google Flow ou Kling, en image → vidéo ;
 3. **Prompt négatif** pour Kling ;
 4. **Option directe** sans image de départ (Flow « Ingredients to video »), moins fidèle.
+
+## Vidéos animées 2D (prototype)
+`tools/videos.py` fabrique une vidéo MP4 verticale (1080x1920, 13 s, sans son) par promo, sans IA et sans service payant :
+accroche avec la vraie photo et le pourcentage, deux personnages dessinés qui marchent dans la rue en portant l'article
+(type et couleur devinés depuis le titre et la photo), puis le prix barré, le code promo et « Abonne-toi ».
+L'animation est dessinée par `tools/video/anim.html` (ouvrir `anim.html?demo` dans un navigateur pour la voir tourner).
+
+```
+pip install playwright pillow
+python3 -m playwright install chromium
+python3 tools/videos.py --racine docs --sortie videos --nombre 5
+```
+Il faut aussi ffmpeg. Polices : Anton et Inter (licence SIL OFL, dans `tools/video/fonts`).
