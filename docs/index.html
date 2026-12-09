@@ -36,7 +36,7 @@ h1 span{color:var(--red)}
 button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 main{padding-block:24px 40px}
 h2{font:400 26px/1.1 Anton,Impact,sans-serif;margin:8px 0 14px;letter-spacing:.01em}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:16px;margin-bottom:34px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px;margin-bottom:34px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
 .pic{position:relative;aspect-ratio:1;background-color:#fff;background-repeat:no-repeat}
 .pic.none{display:grid;place-items:center;color:#999;font-size:13px}
@@ -54,10 +54,32 @@ h2{font:400 26px/1.1 Anton,Impact,sans-serif;margin:8px 0 14px;letter-spacing:.0
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:8px}
 .acts a,.acts button{height:40px;display:inline-flex;align-items:center;justify-content:center;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--chip);color:var(--ink);font:600 13px Inter,sans-serif;text-decoration:none;cursor:pointer}
 .card .acts{display:grid;grid-template-columns:1fr 1fr;padding:0 14px 14px}
-.card .acts a,.card .acts button{padding:0 6px}
+.card .acts a,.card .acts button{padding:0 6px;white-space:nowrap}
 .row .tag,.row .new{display:none}
 .pct{color:var(--red);font:600 13px Inter,sans-serif;white-space:nowrap}
 .acts a.go{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.acts button.vid{background:var(--red);border-color:var(--red);color:#fff}
+.card .acts .skip{grid-column:1/-1}
+#pdlg{max-width:min(96vw,700px);width:100%;max-height:92dvh;padding:0;overflow:auto}
+#pdlg::backdrop{background:rgba(0,0,0,.55)}
+.pd-head{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:16px 18px 12px;background:var(--card);border-bottom:1px solid var(--line)}
+.pd-head h3{font:400 24px/1.1 Anton,Impact,sans-serif;margin:0;letter-spacing:.01em}
+.pd-head p{margin:4px 0 0}
+#pdlg .x{width:44px;height:44px;margin:0;flex:none;border-radius:8px;background:var(--chip);color:var(--ink);font-size:22px;border:1px solid var(--line)}
+.pd-body{padding:14px 18px 22px}
+.pd-opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.pd-opts label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--soft)}
+.pd-opts select{height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:500 16px Inter,sans-serif;padding:0 8px}
+.pd-steps{margin:14px 0 4px;padding-left:20px;font-size:14px;color:var(--soft)}
+.pd-steps li{margin:3px 0}
+.pd-steps b{color:var(--ink)}
+.pb{border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:12px}
+.pb h4{margin:0 0 2px;font-size:15px}
+.pb .hint{margin:0 0 8px;font-size:13px;color:var(--soft)}
+.pt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--chip);border-radius:8px;padding:10px;font:14px/1.45 Inter,sans-serif;margin:0;user-select:text}
+#pdlg .pb button{height:40px;margin-top:8px;padding:0 14px}
+.pb.alt{border-style:dashed}
+@media(max-width:600px){#pdlg{max-width:100vw;width:100vw;max-height:100dvh;height:100dvh;margin:0;border-radius:0}}
 .acts button[aria-pressed=true].done{background:var(--ok);border-color:var(--ok);color:#fff}
 .acts button[aria-pressed=true].skip{background:var(--soft);border-color:var(--soft);color:var(--bg)}
 .card.is-done,.row.is-done{outline:2px solid var(--ok);outline-offset:-2px}
@@ -120,6 +142,26 @@ dialog button{height:40px;padding:0 14px;border-radius:8px;border:0;background:v
   </div>
 </main>
 <div class="toast" id="toast" role="status"></div>
+<dialog id="pdlg" aria-labelledby="pdtitle">
+  <div class="pd-head">
+    <div><h3 id="pdtitle">Prompt vidéo</h3><p class="src" id="pdsub"></p></div>
+    <button class="x" id="pdclose" aria-label="Fermer">×</button>
+  </div>
+  <div class="pd-body">
+    <div class="pd-opts">
+      <label>Porté par<select id="pdwho"><option value="m">un homme</option><option value="f">une femme</option></select></label>
+      <label>Décor<select id="pddecor"></select></label>
+      <label>Type d'article<select id="pdtype"></select></label>
+    </div>
+    <ol class="pd-steps">
+      <li><b>Photos du produit</b> : clique « Voir l'offre » et enregistre 1 à 3 photos officielles (face, dos, logo).</li>
+      <li><b>Image de départ</b> dans l'app Gemini : joins ces photos et colle le prompt 1. Vérifie le logo, la couleur et la coupe.</li>
+      <li><b>Vidéo</b> dans Google Flow (« Frames to video ») ou Kling (« Image to video ») : mets l'image de départ et colle un prompt de plan. Fais les 3 plans.</li>
+      <li><b>Montage</b> dans CapCut : plan 1 avec le prix (« Copier le texte »), puis plans 2 et 3, et un son tendance.</li>
+    </ol>
+    <div id="pdblocks"></div>
+  </div>
+</dialog>
 <dialog id="dlg"><p>Copie ce texte :</p><textarea id="dlgtxt" readonly></textarea><button id="dlgclose">Fermer</button></dialog>
 <script>
 {
@@ -173,6 +215,7 @@ function card(p, big){
     </div>
     <div class="acts">
       ${lien ? `<a class="go" href="${esc(lien)}" target="_blank" rel="noopener">Voir l'offre ↗</a>` : ""}
+      <button class="vid" data-act="prompt" data-id="${esc(p.id)}">Prompt vidéo</button>
       <button data-act="copy" data-id="${esc(p.id)}">Copier le texte</button>
       <button class="done" data-act="fait" data-id="${esc(p.id)}" aria-pressed="${s === "fait"}">${s === "fait" ? "Vidéo faite ✓" : "Vidéo faite"}</button>
       <button class="skip" data-act="ecarte" data-id="${esc(p.id)}" aria-pressed="${s === "ecarte"}">Écarter</button>
@@ -214,6 +257,128 @@ function texte(p){
   return t;
 }
 
+/* ---------- prompts vidéo ---------- */
+const DECORS = {
+  rue: {fr: "Rue de Paris", scene: "on a Parisian street with Haussmann-style buildings, daytime", ground: "a Parisian stone sidewalk"},
+  metro: {fr: "Métro", scene: "on a Paris metro platform", ground: "the tiled floor of a metro platform"},
+  cafe: {fr: "Terrasse de café", scene: "on the terrace of a Parisian café", ground: "the café terrace floor"},
+  parc: {fr: "Parc", scene: "in a city park with autumn trees", ground: "a gravel path in a park"},
+  chambre: {fr: "Chambre", scene: "in a bright minimalist bedroom with natural window light", ground: "a light wooden floor"},
+  studio: {fr: "Studio fond uni", scene: "in a photo studio with a plain light-grey background", ground: "a plain light-grey studio floor"}
+};
+const TYPES = {haut: "Haut (pull, t-shirt, chemise…)", veste: "Veste / manteau", bas: "Bas (jean, pantalon…)", chaussures: "Chaussures", ensemble: "Ensemble", accessoire: "Accessoire (bonnet, casquette…)"};
+const NOUNS = [
+  [/ensemble|survêtement|tracksuit/, "matching set", "ensemble"],
+  [/coffret bonnet|bonnet \+ écharpe/, "beanie and scarf set", "accessoire"],
+  [/polaire sans manche/, "sleeveless fleece vest", "veste"], [/sans manche/, "sleeveless vest", "veste"],
+  [/doudoune/, "puffer jacket", "veste"], [/parka/, "parka", "veste"], [/manteau/, "coat", "veste"],
+  [/blouson/, "jacket", "veste"], [/polaire/, "fleece jacket", "veste"], [/coupe-vent|windbreaker/, "windbreaker", "veste"],
+  [/trench/, "trench coat", "veste"], [/veste/, "jacket", "veste"],
+  [/bottine/, "ankle boots", "chaussures"], [/boots/, "boots", "chaussures"], [/mocassin/, "loafers", "chaussures"],
+  [/basket|sneaker|chaussure|running|stan smith|air max|air force|dunk|samba|gazelle|superstar|campus|wallabee|p6000|initiator|v5 rnr|gel-|premier road|mind 001/, "sneakers", "chaussures"],
+  [/barrel/, "barrel-leg jeans", "bas"], [/jean/, "jeans", "bas"], [/jogging/, "joggers", "bas"], [/chino/, "chinos", "bas"],
+  [/cargo/, "cargo pants", "bas"], [/short/, "shorts", "bas"], [/jupe/, "skirt", "bas"], [/pantalon/, "trousers", "bas"],
+  [/bonnet/, "beanie", "accessoire"], [/casquette/, "cap", "accessoire"], [/écharpe/, "scarf", "accessoire"], [/\bsac\b/, "bag", "accessoire"],
+  [/hoodie|sweat à capuche/, "hoodie", "haut"], [/sweat/, "sweatshirt", "haut"], [/1\/4 zip|quart zip|demi-zip/, "quarter-zip sweater", "haut"],
+  [/cardigan|gilet/, "cardigan", "haut"], [/col roulé/, "turtleneck sweater", "haut"], [/polo/, "polo shirt", "haut"],
+  [/chemise|surchemise/, "shirt", "haut"], [/maillot/, "jersey", "haut"], [/t-?shirt|tee/, "t-shirt", "haut"],
+  [/pull|maille/, "sweater", "haut"]
+];
+const SNEAKER_BRANDS = /^(new balance|nike|jordan|adidas|asics|reebok|puma|saucony|salomon|vans|converse|clarks|veja)$/i;
+const DEFAULT_NOUN = {haut: "top", veste: "jacket", bas: "trousers", chaussures: "sneakers", ensemble: "matching set", accessoire: "accessory"};
+const COLORS = [["bleu marine", "navy blue"], ["bleu ciel", "light blue"], ["noir", "black"], ["blanc", "white"], ["gris", "grey"], ["beige", "beige"], ["marron", "brown"], ["kaki", "khaki"], ["camel", "camel"], ["bordeaux", "burgundy"], ["crème", "cream"], ["écru", "ecru"], ["vert", "green"], ["rouge", "red"], ["rose", "pink"], ["jaune", "yellow"], ["violet", "purple"], ["bleu", "blue"]];
+
+function analyse(p){
+  const marque = String(p.marque || "");
+  let t = String(p.titre || "").replace(/\([^)]*\)/g, " ");
+  t = t.split(/\s[-–—]\s/)[0].replace(/code\s*:?\s*\S+/i, "").replace(/\s+/g, " ").trim();
+  const tl = t.toLowerCase();
+  let noun = "", type = "";
+  for (const [re, n, ty] of NOUNS) if (re.test(tl)) { noun = n; type = ty; break; }
+  if (!type && SNEAKER_BRANDS.test(marque)) { type = "chaussures"; noun = "sneakers"; }
+  if (!type) type = "haut";
+  let rest = " " + String(p.titre || "").replace(/\([^)]*\)/g, " ").toLowerCase() + " ", found = [];
+  for (const [fr, en] of COLORS) {
+    const re = new RegExp("[^a-zà-ÿ]" + fr + "(e|s|es)?(?=[^a-zà-ÿ])");
+    if (re.test(rest)) { found.push(en); rest = rest.replace(re, " "); }
+  }
+  return {marque, label: t, noun, type, color: found.length === 1 ? found[0] : ""};
+}
+
+function prompts(a, who, decorKey, type){
+  const d = DECORS[decorKey] || DECORS.rue;
+  const noun = a.type === type && a.noun ? a.noun : DEFAULT_NOUN[type];
+  const person = who === "f" ? "a woman in her mid-20s with a natural look" : "a man in his mid-20s with a natural look";
+  const brand = a.marque ? ` by ${a.marque}` : "";
+  const logo = a.marque ? ` and the ${a.marque} logo` : "";
+  const item = `${a.color ? a.color + " " : ""}${noun} "${a.label}"${brand}`;
+  const framing = {haut: `Frame from the knees up so the ${noun} is large and sharp.`, veste: `Frame from the knees up so the ${noun} is large and sharp.`, bas: "Full-body framing.", chaussures: `Frame low, from the knees down, so the ${noun} are large and sharp.`, ensemble: "Full-body framing.", accessoire: `Close portrait framing so the ${noun} is large and sharp.`}[type];
+  const outfit = {haut: "The rest of the outfit is plain and neutral (plain dark jeans), with no logos.", veste: "Underneath: a plain t-shirt and dark trousers, no logos.", bas: "On top: a plain white t-shirt, no logos.", chaussures: "Plain straight-leg jeans and plain white socks, no logos.", ensemble: "Plain white sneakers, no logos.", accessoire: "A plain dark coat, no logos."}[type];
+  const shots = {
+    haut: [`Medium shot from the waist up: the person walks slowly toward the camera, relaxed, then stops.`, `Slow push-in close-up on the chest of the ${noun}, showing the fabric texture${logo}. The person stays still and breathes naturally.`, `The person slowly turns around to show the back of the ${noun}, then looks back over the shoulder at the camera.`],
+    veste: [`Full-body shot: the person walks toward the camera wearing the ${noun}, then stops.`, `The person adjusts the collar of the ${noun} with one hand while the camera slowly pushes in on the chest${logo}.`, `The person turns slowly to show the side and back of the ${noun}.`],
+    bas: [`Full-body shot: the person walks toward the camera with a natural stride, the ${noun} clearly visible.`, `Low tracking shot from the side on the legs while walking, showing the cut and fit of the ${noun}.`, `The person stops and turns slowly to show the back of the ${noun}.`],
+    chaussures: [`Low-angle close-up at ground level: the feet walk slowly toward the camera on ${d.ground}, wearing the ${noun}.`, `Side-profile close-up of one foot stepping onto ${d.ground}, the whole ${noun} in sharp focus${logo}.`, `The person sits with legs stretched out, the ${noun} sharp in the foreground, slow push-in.`],
+    ensemble: [`Full-body shot: the person walks toward the camera wearing the ${noun}, then stops.`, `Slow push-in close-up on the top of the ${noun}, showing the fabric texture${logo}.`, `The person turns slowly to show the back of the ${noun}.`],
+    accessoire: [`Close-up portrait: the person wears the ${noun} and slowly turns the head toward the camera.`, `Extreme close-up on the ${noun}, showing the texture${logo}, slow push-in.`, `Medium shot: the person walks toward the camera wearing the ${noun}.`]
+  }[type];
+  const image = `Use the attached product photos as the exact reference.
+Create a photorealistic vertical 9:16 photo that looks like a smartphone shot: ${person} ${d.scene}, wearing the ${item}.
+The ${noun} must be identical to the reference photos: same color, same logo (same size, position and color), same collar, cuffs, stitching, fabric texture and fit. Do not change or invent any detail.
+${outfit}
+${framing}
+Natural daylight, realistic skin and fabric, no text, no watermark, no other visible logos.`;
+  const video = s => `Animate this image into a 5-second vertical 9:16 video.
+${s}
+Realistic smartphone footage, natural light, smooth and slow movement.
+The ${noun} ${noun.endsWith("s") ? "stay" : "stays"} exactly identical in every frame: same color, same logo, same shape. No morphing, no new details.
+No text, no captions, no watermark.`;
+  const direct = `Use the attached product photo as the exact reference for the ${noun}.
+A 5-second vertical 9:16 realistic smartphone video: ${person} ${d.scene}, wearing the ${item}. ${outfit}
+${shots[0]}
+The ${noun} must look exactly like the reference in every frame: same color, same logo, same shape. No text, no captions, no watermark.`;
+  const negative = "morphing clothes, changing colors, distorted logo, extra logos, text, captions, watermark, deformed hands, extra fingers, blurry, cartoon, low quality";
+  return [
+    {t: "1. Image de départ", h: "App Gemini : joins 1 à 3 photos officielles du produit, puis colle ce prompt.", x: image},
+    {t: "2. Plan 1 : l'accroche", h: "Flow ou Kling, en image → vidéo, avec l'image de départ.", x: video(shots[0])},
+    {t: "3. Plan 2 : le détail", h: "Même image de départ.", x: video(shots[1])},
+    {t: "4. Plan 3 : le dos", h: "Même image de départ.", x: video(shots[2])},
+    {t: "Prompt négatif (Kling)", h: "À coller dans le champ « Negative prompt » de Kling.", x: negative},
+    {t: "Option directe, sans image de départ", h: "Flow « Ingredients to video » : joins la photo officielle. Plus rapide, mais le produit est moins fidèle.", x: direct, alt: true}
+  ];
+}
+
+let pdCur = null, pdList = [];
+function renderPrompts(){
+  if (!pdCur) return;
+  pdList = prompts(pdCur.a, $("pdwho").value, $("pddecor").value, $("pdtype").value);
+  $("pdblocks").innerHTML = pdList.map((b, i) => `<div class="pb${b.alt ? " alt" : ""}"><h4>${esc(b.t)}</h4><p class="hint">${esc(b.h)}</p><p class="pt" id="pt${i}">${esc(b.x)}</p><button data-cp="${i}">Copier</button></div>`).join("");
+}
+function openPrompts(p){
+  const a = analyse(p);
+  pdCur = {p, a};
+  $("pdtitle").textContent = "Prompt vidéo";
+  $("pdsub").textContent = `${p.titre} · ${eur(p.prix)}`;
+  $("pdtype").value = a.type;
+  try { const pref = JSON.parse(localStorage.getItem("promos-prompt") || "{}"); if (pref.who) $("pdwho").value = pref.who; if (pref.decor && DECORS[pref.decor]) $("pddecor").value = pref.decor; } catch (e) {}
+  renderPrompts();
+  try { $("pdlg").showModal(); } catch (e) { $("pdlg").setAttribute("open", ""); }
+  $("pdlg").scrollTop = 0;
+}
+$("pddecor").innerHTML = Object.entries(DECORS).map(([k, v]) => `<option value="${k}">${esc(v.fr)}</option>`).join("");
+$("pdtype").innerHTML = Object.entries(TYPES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+for (const id of ["pdwho", "pddecor", "pdtype"]) $(id).addEventListener("change", () => {
+  try { localStorage.setItem("promos-prompt", JSON.stringify({who: $("pdwho").value, decor: $("pddecor").value})); } catch (e) {}
+  renderPrompts();
+});
+$("pdclose").addEventListener("click", () => { try { $("pdlg").close(); } catch (e) { $("pdlg").removeAttribute("open"); } });
+$("pdblocks").addEventListener("click", async ev => {
+  const b = ev.target.closest("button[data-cp]"); if (!b) return;
+  const i = Number(b.dataset.cp), txt = pdList[i]?.x || "";
+  try { await navigator.clipboard.writeText(txt); b.textContent = "Copié ✓"; setTimeout(() => { b.textContent = "Copier"; }, 1500); }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($("pt" + i)); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast("Texte sélectionné : copie-le avec le menu"); }
+});
+
 function setEtat(id, s){
   const prev = etat[id]?.s || "", next = prev === s ? "" : s;
   if (next) etat[id] = {s: next, t: Date.now()}; else delete etat[id];
@@ -227,7 +392,8 @@ document.addEventListener("click", async ev => {
     const t = texte(p);
     try { await navigator.clipboard.writeText(t); toast("Texte copié"); }
     catch (e) { $("dlgtxt").value = t; try { $("dlg").showModal(); } catch (e2) { $("dlg").setAttribute("open", ""); } $("dlgtxt").select(); }
-  } else setEtat(p.id, b.dataset.act);
+  } else if (b.dataset.act === "prompt") openPrompts(p);
+  else setEtat(p.id, b.dataset.act);
 });
 $("dlgclose").addEventListener("click", () => { try { $("dlg").close(); } catch (e) { $("dlg").removeAttribute("open"); } });
 $("filters").addEventListener("click", ev => {
