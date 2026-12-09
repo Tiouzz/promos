@@ -18,14 +18,17 @@ Sur chaque promo, il génère les instructions à coller dans les outils d'IA, a
 3. **Prompt négatif** pour Kling ;
 4. **Option directe** sans image de départ (Flow « Ingredients to video »), moins fidèle.
 
-## Vidéos animées 2D (prototype)
+## Vidéos animées 2D / 3D (prototype)
 `tools/videos.py` fabrique une vidéo MP4 verticale (1080x1920, 12 s, avec son) par promo, sans IA et sans service payant.
 Déroulé : accroche choc dès la 1re seconde (« MARQUE À -36% ?! » + la vraie photo), le personnage marche en portant
 l'article (type et couleur devinés depuis le titre et la photo), gros plan, il se retourne vers nous, puis il **lance**
 le vrai produit qui remplit l'écran ou le **montre** dans sa main, prix barré, code promo et « Abonne-toi ».
-L'animation est dessinée par `tools/video/anim.html` (ouvrir `anim.html?demo&style=cartoon&variante=lancer` dans un navigateur).
+L'animation est dessinée par `tools/video/anim.html` (ouvrir `anim.html?demo&style=3d&decor=plage&variante=lancer` dans un navigateur) ;
+en 3D, le personnage et les décors viennent de `tools/video/monde3d.js` (Three.js, rendu WebGL logiciel : pas besoin de carte graphique).
 
-- `--style` : `flat`, `cartoon` (par défaut), `croquis` (croquis de mode) ou `pixel`
+- `--style` : `3d` (par défaut), `3d-toon` (3D façon dessin animé, avec contours), ou en 2D `flat`, `cartoon`, `croquis` (croquis de mode), `pixel`
+- `--decor` (3D) : `rue`, `nuit`, `parc`, `neige` (marché de Noël), `plage`, `defile`, `studio`, `toits` ; vide = un décor différent
+  pour chaque vidéo du jour, et ça tourne d'un jour à l'autre (les couleurs et la place des objets changent aussi d'une promo à l'autre)
 - `--variante` : `lancer` ou `montrer` (vide = une sur deux)
 - `--son` : `les2` (par défaut : une version avec musique + une version `-bruitages` sans musique, pour mettre un son TikTok),
   `musique`, `bruitages` ou `aucun`. Bruitages et musique sont synthétisés dans la page (Web Audio), rien n'est téléchargé.
@@ -33,7 +36,9 @@ L'animation est dessinée par `tools/video/anim.html` (ouvrir `anim.html?demo&st
 ```
 pip install playwright pillow
 python3 -m playwright install chromium
-python3 tools/videos.py --racine docs --sortie videos --nombre 5 --style cartoon
+python3 tools/videos.py --racine docs --sortie videos --nombre 5 --style 3d
 ```
-Il faut aussi ffmpeg. Polices (dans `tools/video/fonts`, avec leurs licences) : Anton, Inter, Bangers, Press Start 2P
-(SIL OFL) et Permanent Marker (Apache 2.0).
+Il faut aussi ffmpeg. Compter environ 3 min par vidéo en 3D (20 s en 2D).
+Polices (dans `tools/video/fonts`, avec leurs licences) : Anton, Inter, Bangers, Press Start 2P (SIL OFL) et Permanent Marker (Apache 2.0).
+Three.js 0.187 (licence MIT) est dans `tools/video/lib/three.min.js`, construit avec
+`npx esbuild lib/three-entree.js --bundle --minify --format=iife --global-name=THREE` à partir du paquet npm `three`.

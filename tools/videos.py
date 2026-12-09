@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Vidéos 2D des promos du jour : MP4 vertical 1080x1920, 30 i/s, sans son.
+"""Vidéos animées des promos du jour (2D ou 3D) : MP4 vertical 1080x1920, 30 i/s, avec son.
 
 Usage : python3 tools/videos.py --racine docs --sortie <dossier> [--nombre 5] [--ids lk-1,dl-2] [--jour AAAA-MM-JJ]
-                                 [--style flat|cartoon|croquis|pixel] [--variante lancer|montrer] [--son les2|musique|bruitages]
+                                 [--style 3d|3d-toon|flat|cartoon|croquis|pixel] [--decor rue|nuit|parc|neige|plage|defile|studio|toits]
+                                 [--variante lancer|montrer] [--son les2|musique|bruitages|aucun]
 
-L'animation est dessinée par tools/video/anim.html (canvas) dans un Chromium piloté par
-Playwright, image par image, puis encodée par ffmpeg. La bande son (bruitages, et musique en option)
-est synthétisée par la même page (Web Audio). Tout tourne en local, sans service payant.
+L'animation est dessinée par tools/video/anim.html (canvas 2D, et Three.js pour les styles 3D) dans un
+Chromium piloté par Playwright, image par image, puis encodée par ffmpeg. La bande son (bruitages, et
+musique en option) est synthétisée par la même page (Web Audio). Tout tourne en local, sans service payant.
+En 3D, sans --decor, chaque vidéo du jour a un décor différent (et ça tourne d'un jour à l'autre).
 Nécessite : pip install playwright, un Chromium (ou Chrome : VIDEO_CHROME=chrome) et ffmpeg.
 """
 import argparse
@@ -81,7 +83,8 @@ def main():
     ap.add_argument("--nombre", type=int, default=5)
     ap.add_argument("--ids", default="")
     ap.add_argument("--qualite", type=int, default=21, help="CRF x264 (plus petit = meilleur)")
-    ap.add_argument("--style", default="cartoon", choices=["flat", "cartoon", "croquis", "pixel"])
+    ap.add_argument("--style", default="3d", choices=["3d", "3d-toon", "flat", "cartoon", "croquis", "pixel"])
+    ap.add_argument("--decor", default="", help="décor 3D imposé (vide = un différent par vidéo)")
     ap.add_argument("--variante", default="", help="lancer ou montrer (vide = en alternance)")
     ap.add_argument("--son", default="les2", choices=["les2", "musique", "bruitages", "aucun"],
                     help="les2 : une vidéo avec musique + une avec seulement les bruitages")
@@ -97,7 +100,8 @@ def main():
     faites = []
     with sync_playwright() as pw:
         canal = os.environ.get("VIDEO_CHROME") or None
-        navigateur = pw.chromium.launch(channel=canal)
+        # WebGL logiciel (SwiftShader) : marche aussi sans carte graphique, comme sur GitHub Actions
+        navigateur = pw.chromium.launch(channel=canal, args=["--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
         page = navigateur.new_page(viewport={"width": 1080, "height": 1920})
         page.on("console", lambda m: m.type == "error" and warn(f"console : {m.text}"))
         page.on("pageerror", lambda e: warn(f"page : {e}"))
@@ -110,6 +114,7 @@ def main():
                 "code": p.get("code") or "", "jour": jour,
                 "image": image_data_url(racine, jour, donnees.get("grille", {"colonnes": 6}), p),
                 "style": a.style, "variante": a.variante or ("lancer" if n % 2 else "montrer"),
+                "decor": a.decor, "numero": n,
             })
             nom = f"{n:02d}-{slug(p['titre'])}.mp4"
             chemin = os.path.join(a.sortie, nom)
@@ -141,7 +146,8 @@ def main():
             if a.son != "aucun":
                 os.remove(muet)
             faites.append({"id": p["id"], "fichier": nom, "fichiers": fichiers, "analyse": info["analyse"]})
-            print(f"{nom} ({info['analyse']['type']}, {info['analyse']['couleur']}) en {time.time() - debut:.0f} s", file=sys.stderr)
+            decor = f", décor {info['analyse']['decor']}" if info["analyse"].get("decor") else ""
+            print(f"{nom} ({info['analyse']['type']}, {info['analyse']['couleur']}{decor}) en {time.time() - debut:.0f} s", file=sys.stderr)
         navigateur.close()
 
     with open(os.path.join(a.sortie, "videos.json"), "w", encoding="utf-8") as f:
