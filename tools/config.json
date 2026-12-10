@@ -1,16 +1,40 @@
 {
-  "nombre_max": 20,
+  "nombre_max": 30,
   "top": 5,
   "heures_max": 48,
   "jours_gardes": 14,
   "lnkd_actif": true,
-  "lnkd_popularite_equivalente": 300,
   "dealabs_groupes": [
     "mode",
     "chaussures",
-    "vetements-de-sport",
-    "mode-accessoires"
+    "mode-accessoires",
+    "nike"
   ],
+  "dealabs_pages_max": 60,
+  "flux": [
+    {
+      "nom": "Awin",
+      "url_env": "FLUX_AWIN",
+      "remise_min": 30,
+      "max": 40,
+      "marques_seulement": true
+    },
+    {
+      "nom": "Effinity",
+      "url_env": "FLUX_EFFINITY",
+      "remise_min": 30,
+      "max": 40,
+      "marques_seulement": true
+    }
+  ],
+  "popularite_equivalente": {
+    "LNKD": 80,
+    "Awin": 120,
+    "Effinity": 120,
+    "Kwanko": 120
+  },
+  "part_max_par_source": 0.5,
+  "tri_photos": true,
   "marques_prioritaires": [
     "Lacoste",
     "Ralph Lauren",
@@ -81,6 +105,5 @@
     "trail",
     "cyclisme",
     "running"
-  ],
-  "part_max_par_source": 0.7
+  ]
 }

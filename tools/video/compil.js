@@ -7,9 +7,10 @@
    Utilise les globales d'anim.html (g, P, ST, prix, ruban, texte…) et la boîte à outils 3D de monde3d.js (M3D.kit). */
 const COMPIL = (() => {
   const K = M3D.kit, v3 = K.v3, PI = Math.PI;
-  const ACC = 3.6, FIN = 5.0, SEG0 = 10.6, XP = 1.15, XD = .8;   // XD : écart du duo dans l'accroche et la fin
+  const ACC = 4.4, FIN = 5.0, SEG0 = 14.1, XP = 1.15, XD = .8;   // XD : écart du duo dans l'accroche et la fin
   // temps forts d'une promo (en secondes, pour une promo de 10,6 s)
-  const B0 = { reac: 2.4, gp: 3.7, quest: 5.0, act: 6.1, prix: 7.05, lien: 9.65 };
+  // chaque bulle reste au moins 1,6 s à l'écran (le temps de la lire)
+  const B0 = { reac: 2.0, gp: 4.0, quest: 5.0, act: 8.4, prix: 9.35, lien: 11.95 };
   let SEG = SEG0, B = B0, N = 0, PS = [], DUREE_C = 0, CUES_C = [], scene = null, R = null, INFO = null;
   // marionnettes : des personnalités fournies en images (MARIO, marionnette.js) à la place du duo 3D
   let MARIO_ON = false, CAST = null;
@@ -293,9 +294,9 @@ const COMPIL = (() => {
       else carte(S0.img, 0, 0, 250, 250, 0);
       g.restore();
     });
-    const pc = prog(t, 2.2, 2.45);
+    const pc = prog(t, 1.95, 2.2);
     if (pc > 0) ruban(`LA N°1 EST À -${INFO.max}% !`, 90, 655, 76, ST.encre, ST.jaune, pc, -3, 900);
-    bulle("RESTE JUSQU'À LA FIN !", E, 2.45, ACC, t, 1, 760);
+    bulle("RESTE JUSQU'À LA FIN !", E, 2.3, ACC - .35, t, 1, 760);
   }
 
   /* ------------------------------------------------------------ une promo */
@@ -328,9 +329,9 @@ const COMPIL = (() => {
     } else if (u < B.act) {
       const lt = u - B.quest, m = (B.act - B.quest) * .5;
       K.poseFace(Wp, t, { bras: lt < m ? "hanche" : "hanche", bras2: "repos" });
-      K.expression(Wp, lt < m ? "malin" : lt < m + .45 ? "parle" : "clin", t, { regard: [.4, 0] }); regarde(Wp, XP, 0);
+      K.expression(Wp, lt < m ? "malin" : lt < m + .95 ? "parle" : "clin", t, { regard: [.4, 0] }); regarde(Wp, XP, 0);
       K.poseFace(Pa, t, { bras: "repos", bras2: "pointe", cote: .1 }); regarde(Pa, 0, .3);
-      K.expression(Pa, lt < m ? "parle" : "doute", t, { regard: [-.4, 0] });
+      K.expression(Pa, lt < Math.min(m, 1.1) ? "parle" : "doute", t, { regard: [-.4, 0] });
       const zz = eInOut(prog(lt, m - .1, m + .2));
       cam = [v3(lerp(XP / 2, .25, zz), y0() + lerp(1.05, 1.25, zz), 0), lerp(2.75, 1.9, zz), 1150, v3(lerp(0, .12, zz), .08, 1), 32];
     } else if (u < B.prix) {
@@ -492,7 +493,7 @@ const COMPIL = (() => {
     K.rendre(t);
     const saut = k => .1 * Math.abs(Math.sin(t * 7 + k)) * (1 - prog(t, 1.0, 1.4));
     const aL = marionnette("lui", cx + ec, -.1, { t, saut: saut(1), expr: t < 1.2 || t >= 2.3 ? "surpris" : undefined, joie: t >= 1.2 && t < 2.3 });
-    const aE = marionnette("elle", cx - ec, 0, { t, saut: saut(0), expr: t < 1.2 ? "surpris" : undefined, joie: t >= 1.2 && t < 2.3, parle: t >= 2.45 });
+    const aE = marionnette("elle", cx - ec, 0, { t, saut: saut(0), expr: t < 1.2 ? "surpris" : undefined, joie: t >= 1.2 && t < 2.3, parle: t >= 2.3 && t < ACC - .4 });
     // les noms au-dessus des têtes, le temps que les photos arrivent
     const pn = prog(t, .25, .45) * (1 - prog(t, 1.0, 1.15));
     for (const [qui, a] of [["elle", aE], ["lui", aL]]) if (a && CAST[qui] && CAST[qui].nom) {
@@ -523,7 +524,7 @@ const COMPIL = (() => {
       cam = [v3(.33, y0() + 1.1, 0), lerp(2.0, 1.75, eOut(prog(lt, 0, 1.3))), 1150, v3(.2, .05, 1), 30];
     } else if (u < B.act) {
       const lt = u - B.quest, zz = eInOut(prog(lt, m - .1, m + .2));
-      oA = { t, parle: lt < m }; oW = { t, parle: lt >= m && lt < m + .6, expr: lt >= m + .6 ? "base" : undefined };
+      oA = { t, parle: lt < Math.min(m, 1.1) }; oW = { t, parle: lt >= m && lt < m + 1.0, expr: lt >= m + 1.0 ? "base" : undefined };
       cam = [v3(lerp(xc, .3, zz), y0() + lerp(1.0, 1.15, zz), 0), lerp(3.0, 2.1, zz), 1150, v3(lerp(0, .12, zz), .08, 1), 32];
     } else if (u < B.prix) {
       const lt = u - B.act;
@@ -589,7 +590,7 @@ const COMPIL = (() => {
     let k = 0; INFO.lignes.forEach(mots => mots.forEach(() => { c.push([k * .13, "pop", .4, 700 + k * 60]); k++; }));
     c.push([.0, "boom", .9], [.02, "caisseLegere", .16]);
     PS.forEach((_, i) => c.push([1.15 + i * .12, "pop", .35, 500 + i * 90]));
-    c.push([2.2, "swish", .3], [2.45, "voix", .16, .9, voix("elle")]);
+    c.push([1.95, "swish", .3], [2.32, "voix", .16, .9, voix("elle")]);
     for (let i = 0; i <= N; i++) {
       const tc = ACC + i * SEG;
       c.push([tc - .42, "rideau", .38], [tc, "boom", .55], [tc + .02, "pop", .35, 880], [tc + .05, "rideau", .3]);

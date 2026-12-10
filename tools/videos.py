@@ -7,8 +7,8 @@ Usage : python3 tools/videos.py --racine docs --sortie <dossier> [--nombre 5] [-
                                  [--format une|compil] [--casting auto|aucun|nom1,nom2]
 
 --format une (par défaut) : une courte vidéo (12 s) par promo.
---format compil : UNE vidéo d'au moins 1 minute avec les --nombre promos du jour (5 par défaut, choisies variées),
-présentées par le duo signature (elle et lui) en compte à rebours, de la n°5 à la n°1 (la plus grosse remise).
+--format compil : UNE vidéo d'au moins 1 minute avec les --nombre promos du jour (4 par défaut, choisies variées),
+présentées par le duo signature (elle et lui) en compte à rebours jusqu'à la n°1 (la plus grosse remise).
 Ses images sont découpées en morceaux fabriqués en même temps (--paralleles), puis recollées sans réencodage.
 --casting (compil) : des personnalités fournies en images (dossier casting/, voir casting/LISEZMOI.md) présentent
 les promos à la place du duo, animées en marionnettes. auto : celles de la semaine ; aucun : le duo.
@@ -58,11 +58,24 @@ def tuile(racine, jour, grille, i, cote=240):
     return out.getvalue(), "image/jpeg"
 
 
+def recadre(data, cadre):
+    """Le produit seul : la partie de la photo choisie par tools/photos.py (fractions x0, y0, x1, y1)."""
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    x0, y0, x1, y1 = cadre
+    im = im.crop((int(x0 * im.width), int(y0 * im.height), int(x1 * im.width), int(y1 * im.height)))
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=92)
+    return out.getvalue(), "image/jpeg"
+
+
 def image_data_url(racine, jour, grille, p):
     for essai in range(2):
         try:
             if p.get("image"):
                 data, typ = telecharge(p["image"])
+                if p.get("cadre"):
+                    data, typ = recadre(data, p["cadre"])
                 return f"data:{typ};base64,{base64.b64encode(data).decode()}"
         except Exception as e:
             warn(f"image {p['id']} : {e}")
@@ -95,7 +108,7 @@ def rendre_une(tache):
         info = page.evaluate("d => setup(d)", {
             "titre": p["titre"], "marque": p.get("marque") or "", "prix": p["prix"],
             "ancien_prix": p.get("ancien_prix"), "remise_pct": p.get("remise_pct"),
-            "code": p.get("code") or "", "jour": o["jour"],
+            "code": p.get("code") or "", "jour": o["jour"], "type_article": p.get("type_article"),
             "image": image_data_url(o["racine"], o["jour"], o["grille"], p),
             "style": o["style"], "variante": o["variante"] or ("lancer" if n % 2 else "montrer"),
             "decor": o["decor"], "numero": n,
@@ -161,16 +174,51 @@ def encodeur(fps, qualite, chemin):
         stdin=subprocess.PIPE)
 
 
-def choisir_compil(promos, nombre, ids):
-    """Les promos de la compil : les tops d'abord, mais variées (pas plus de 2 du même type ni de la même marque)."""
+PRODUIT_SEUL = {"chaussures", "sac", "bonnet", "casquette", "echarpe", "accessoire"}
+
+
+def deja_montres(racine, jour, jours=7):
+    """Les articles déjà passés dans une compil ces derniers jours (data/videos_faites.json)."""
+    h = lire_json(os.path.join(racine, "data", "videos_faites.json"), {})
+    import datetime
+    limite = (datetime.date.fromisoformat(jour) - datetime.timedelta(days=jours)).isoformat()
+    return {i for j, ids in h.items() if limite <= j < jour for i in ids}
+
+
+def note_montres(racine, jour, ids):
+    chemin = os.path.join(racine, "data", "videos_faites.json")
+    h = lire_json(chemin, {})
+    h[jour] = ids
+    h = dict(sorted(h.items())[-30:])
+    os.makedirs(os.path.dirname(chemin), exist_ok=True)
+    with open(chemin, "w", encoding="utf-8") as f:
+        json.dump(h, f, ensure_ascii=False, indent=1)
+
+
+def lire_json(chemin, defaut):
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return defaut
+
+
+def choisir_compil(promos, nombre, ids, vus=()):
+    """Les promos de la compil : les tops d'abord, mais variées (pas plus de 2 du même type ni de la même marque),
+    pas déjà montrées les jours précédents, et avec une photo qui montre bien le produit (des chaussures portées
+    sur une photo de rue passent après)."""
     if ids:
         return choisir(promos, nombre, ids)
     from playwright.sync_api import sync_playwright
     candidates = [p for p in choisir(promos, len(promos), []) if p.get("prix") and (p.get("image") or p.get("tuile") is not None)]
+    floue = lambda p: p.get("photo") == "portee" and p.get("type_article") in PRODUIT_SEUL
+    candidates = ([p for p in candidates if p["id"] not in vus and not floue(p)]
+                  + [p for p in candidates if p["id"] not in vus and floue(p)]
+                  + [p for p in candidates if p["id"] in vus])
     with sync_playwright() as pw:
         navigateur, page = navigateur_page(pw)
         types = page.evaluate("l => l.map(d => analyse(d).type)",
-                              [{"titre": p["titre"], "marque": p.get("marque") or ""} for p in candidates])
+                              [{"titre": p["titre"], "marque": p.get("marque") or "", "type_article": p.get("type_article")} for p in candidates])
         navigateur.close()
     pris, par_type, par_marque = [], {}, {}
     for p, t in zip(candidates, types):
@@ -240,6 +288,7 @@ def donnees_compil(promos, o):
     return {"format": "compil", "jour": o["jour"], "casting": o.get("casting") or [], "promos": [{
         "titre": p["titre"], "marque": p.get("marque") or "", "prix": p["prix"],
         "ancien_prix": p.get("ancien_prix"), "remise_pct": p.get("remise_pct"), "code": p.get("code") or "",
+        "type_article": p.get("type_article"),
         "image": image_data_url(o["racine"], o["jour"], o["grille"], p)} for p in promos]}
 
 
@@ -330,7 +379,7 @@ def main():
     ap.add_argument("--racine", default="docs")
     ap.add_argument("--sortie", required=True)
     ap.add_argument("--jour")
-    ap.add_argument("--nombre", type=int, default=5)
+    ap.add_argument("--nombre", type=int, default=0, help="nombre de promos (0 = 5 pour une, 4 pour compil)")
     ap.add_argument("--ids", default="")
     ap.add_argument("--qualite", type=int, default=21, help="CRF x264 (plus petit = meilleur)")
     ap.add_argument("--style", default="3d", choices=["3d", "3d-toon", "flat", "cartoon", "croquis", "pixel"])
@@ -350,7 +399,11 @@ def main():
     jour = a.jour or json.load(open(os.path.join(racine, "data", "index.json")))["jours"][0]
     donnees = json.load(open(os.path.join(racine, "data", f"{jour}.json"), encoding="utf-8"))
     ids = [i for i in a.ids.split(",") if i]
-    promos = (choisir_compil if a.format == "compil" else choisir)(donnees["promos"], a.nombre, ids)
+    nombre = a.nombre or (4 if a.format == "compil" else 5)   # 4 en compil : chaque texte a le temps d'être lu
+    if a.format == "compil":
+        promos = choisir_compil(donnees["promos"], nombre, ids, deja_montres(racine, jour))
+    else:
+        promos = choisir(donnees["promos"], nombre, ids)
     sortie = os.path.abspath(a.sortie)
     os.makedirs(sortie, exist_ok=True)
     options = {"racine": racine, "jour": jour, "grille": donnees.get("grille", {"colonnes": 6}), "sortie": sortie,
@@ -359,6 +412,8 @@ def main():
         options["casting"] = casting_du_jour(jour, a.casting)
         r = rendre_compil(promos, options, a.paralleles) if promos else None
         faites = [r] if r else []
+        if r and not ids:                         # pour ne pas remontrer les mêmes articles demain
+            note_montres(racine, jour, [p["id"] for p in promos])
         with open(os.path.join(sortie, "videos.json"), "w", encoding="utf-8") as f:
             json.dump({"jour": jour, "videos": faites}, f, ensure_ascii=False, indent=1)
         print(json.dumps({"jour": jour, "videos": [v["fichier"] for v in faites]}, ensure_ascii=False))

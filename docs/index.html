@@ -122,8 +122,7 @@ dialog button{height:40px;padding:0 14px;border-radius:8px;border:0;background:v
       <button data-f="afaire" aria-pressed="false">À faire</button>
       <button data-f="fait" aria-pressed="false">Vidéo faite</button>
       <button data-f="ecarte" aria-pressed="false">Écartées</button>
-      <button data-f="LNKD" aria-pressed="false">LNKD</button>
-      <button data-f="Dealabs" aria-pressed="false">Dealabs</button>
+      <span id="srcf" style="display:contents"></span>
     </div>
   </div>
 </header>
@@ -231,12 +230,17 @@ function keep(p){
   if (filter === "afaire") return !s;
   if (filter === "fait") return s === "fait";
   if (filter === "ecarte") return s === "ecarte";
-  if (filter === "LNKD" || filter === "Dealabs") return p.source === filter || (p.aussi_sur || []).some(a => a.source === filter);
+  if (filter.startsWith("src:")) { const n = filter.slice(4); return p.source === n || (p.aussi_sur || []).some(a => a.source === n); }
   return true;
 }
 
 function render(){
   if (!data) return;
+  // un bouton par source présente ce jour-là (Dealabs, LNKD, flux d'affiliation…)
+  const noms = [...new Set((data.promos || []).flatMap(p => [p.source, ...(p.aussi_sur || []).map(a => a.source)]).filter(Boolean))];
+  if (filter.startsWith("src:") && !noms.includes(filter.slice(4))) filter = "tout";
+  $("srcf").innerHTML = noms.map(n => `<button data-f="src:${esc(n)}" aria-pressed="${filter === "src:" + n}">${esc(n)}</button>`).join("");
+  for (const x of $("filters").querySelectorAll("button")) x.setAttribute("aria-pressed", String(x.dataset.f === filter));
   const list = (data.promos || []).filter(keep);
   const top = list.filter(p => p.top), rest = list.filter(p => !p.top);
   $("top").innerHTML = top.map(p => card(p, true)).join("");

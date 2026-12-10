@@ -3,13 +3,40 @@
 Site : https://tiouzz.github.io/promos/
 
 Chaque matin vers 6 h 47 (heure de Paris), GitHub Actions lance `tools/promos_du_jour.py`. Le script :
-1. récupère les promos vêtements chez LNKD (lnkd-linkdeal.fr) et Dealabs (rubriques mode, chaussures, sport) ;
-2. garde les 20 meilleures ;
-3. met à jour le site dans `docs/`.
+1. récupère les promos vêtements de plusieurs sources (voir plus bas) ;
+2. garde les 30 meilleures, sans qu'une source dépasse la moitié de la liste ;
+3. choisit la meilleure photo de chaque article (voir plus bas) ;
+4. met à jour le site dans `docs/`.
 
 - **Lancer à la main** : onglet Actions → « Promos du jour » → Run workflow.
 - **Réglages** (marques prioritaires, nombre de promos, sources…) : `tools/config.json`.
 - **Statuts** : « Vidéo faite » et « Écarter » sont gardés dans le navigateur de chaque appareil.
+
+### Sources
+- **Dealabs** (source principale, environ 40 à 50 articles mode par jour) : les flux RSS des rubriques mode, chaussures,
+  accessoires et Nike, puis la page de chaque bon plan (température, ancien prix, code promo, photos). On respecte
+  son `robots.txt` : pas de recherche, pas de paramètres de tri ou de filtre dans les adresses.
+- **Flux de produits des réseaux d'affiliation** (Awin, Effinity, Kwanko, Impact…) : une fois inscrit comme éditeur
+  et accepté par les marques, le réseau donne l'adresse d'un fichier (CSV ou XML) avec les produits en promo, leur
+  prix, leur ancien prix, leur lien et leur photo sur fond blanc. Mettre cette adresse dans un secret GitHub
+  (Settings → Secrets and variables → Actions) nommé `FLUX_AWIN` ou `FLUX_EFFINITY` (déjà déclarés dans
+  `config.json` → `flux` ; on peut en ajouter d'autres). Seuls les articles des marques prioritaires avec au moins
+  30 % de remise sont gardés. Bonus : les liens d'affiliation rapportent une commission (il faut alors l'indiquer
+  dans les vidéos, par exemple « lien affilié »).
+- **LNKD** (`"lnkd_actif": true`) : attention, son `robots.txt` demande aux robots de ne visiter aucune page du site.
+  Pour l'arrêter : `"lnkd_actif": false` dans `config.json`.
+
+Le site affiche un bouton de filtre par source présente ce jour-là. Si une source ne renvoie rien, le journal de
+l'action l'indique (« source vide aujourd'hui »).
+
+### Choix des photos (`tools/photos.py`)
+Une photo portée (des jambes en jean avec les chaussures, un selfie en cabine…) peut prêter à confusion. Pour les
+chaussures et les accessoires, le script cherche donc une photo du produit seul : d'abord le même modèle, dans le
+même coloris, parmi les photos des bons plans des jours précédents (un catalogue gardé dans le cache de GitHub
+Actions), sinon il recadre la photo sur le produit. Pour les vêtements, une photo portée est normale : il prend la
+meilleure de celles qu'il a. Le tri est fait en local par un petit modèle d'IA (CLIP ViT-B/32, licence MIT, 90 Mo,
+téléchargé une fois), sans service payant. Dans les données, `photo` vaut `produit`, `recadree` (avec `cadre`) ou
+`portee` ; les compils choisissent d'abord les articles avec une photo qui montre bien le produit.
 
 ## Bouton « Prompt vidéo »
 Sur chaque promo, il génère les instructions à coller dans les outils d'IA, adaptées au type d'article, à la personne (homme ou femme) et au décor :
@@ -45,15 +72,16 @@ Three.js 0.187 (licence MIT) est dans `tools/video/lib/three.min.js`, construit 
 `npx esbuild lib/three-entree.js --bundle --minify --format=iife --global-name=THREE` à partir du paquet npm `three`.
 
 ### Compilation du jour avec le duo signature (`--format compil`)
-Une seule vidéo d'**au moins 1 minute** avec plusieurs promos (5 par défaut, choisies variées : pas plus de 2 du même
+Une seule vidéo d'**au moins 1 minute** avec plusieurs promos (4 par défaut, choisies variées : pas plus de 2 du même
 type ni de la même marque), présentée par deux personnages toujours les mêmes, pour qu'on reconnaisse le compte au premier coup d'œil :
 - **elle** : peau brun foncé, carré rose à frange festonnée et gros chignon avec chouchou jaune, boucles d'oreilles en forme d'étiquette de prix ;
 - **lui** : peau claire à taches de rousseur, mèche bleue en vague, lunettes rondes jaunes, une boucle étiquette ;
 - style « affiche imprimée » (`--style` est ignoré) : ombres en trame de points, contours prune, couleurs franches.
 
-Déroulé (61,6 s pour 5 promos) : accroche de 3,6 s (« LES 5 MEILLEURES PROMOS DU JOUR », les produits en éventail,
+Déroulé (65,8 s pour 4 promos, chaque bulle reste au moins 1,6 s à l'écran pour avoir le temps de la lire) :
+accroche de 4,4 s (« LES 4 MEILLEURES PROMOS DU JOUR », les produits en éventail,
 la n°1 cachée, « LA N°1 EST À -62 % ! » (sa vraie remise), « RESTE JUSQU'À LA FIN ! »), puis un compte à rebours de la n°5 à la n°1
-(la plus grosse remise). Chaque produit : un rideau de cabine d'essayage s'ouvre (« N°4 »), entrée en tournant,
+(la plus grosse remise). Chaque produit (14,1 s) : un rideau de cabine d'essayage s'ouvre (« N°4 »), entrée en tournant,
 en défilant ou en sautant dans un nouveau décor, réaction de l'autre (« LA CLASSE ! »), gros plan, « C'EST COMBIEN ? »,
 le vrai produit lancé ou montré, prix barré, « 40 € D'ÉCONOMIE » qui file dans le compteur, puis le suivant
 s'avance (« ATTENDS, J'AI MIEUX ! ») et le rideau se ferme. Une barre de progression et le compteur « ÉCO » restent en haut.
@@ -62,8 +90,11 @@ Fin : « ABONNE-TOI », total économisé, « TOUS LES LIENS EN BIO ».
 ```
 python3 tools/videos.py --racine docs --sortie videos --format compil
 ```
-Sortie : `compil-AAAA-MM-JJ.mp4` (+ `compil-AAAA-MM-JJ-bruitages.mp4`). Les 1 850 images sont découpées en morceaux
+Sortie : `compil-AAAA-MM-JJ.mp4` (+ `compil-AAAA-MM-JJ-bruitages.mp4`). Les 1 975 images sont découpées en morceaux
 rendus en même temps (`--paralleles`), puis recollés sans réencodage : environ 4 min 30 s sur une machine à 4 cœurs.
+Sans `--ids`, les articles déjà montrés dans une compil des 7 derniers jours (liste gardée dans
+`docs/data/videos_faites.json`) passent après les autres, et ceux dont la photo ne montre pas bien le produit
+(chaussures portées non recadrées…) aussi.
 Aperçu dans un navigateur : `anim.html?demo&compil`.
 
 ### Compil présentée par des personnalités (`--casting`)

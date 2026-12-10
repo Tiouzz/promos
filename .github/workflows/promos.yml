@@ -15,7 +15,7 @@ concurrency:
 jobs:
   maj:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -23,10 +23,28 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Installer Pillow
-        run: pip install pillow
+      - name: Installer les outils
+        run: pip install pillow numpy onnxruntime
+
+      # le modèle qui trie les photos (90 Mo, téléchargé une fois) et le catalogue des photos de produits
+      - name: Modèle photo (cache)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/promos/clip-*.onnx
+          key: clip-6b7c5237
+
+      - name: Catalogue des photos (cache)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/promos/catalogue.json
+          key: catalogue-${{ github.run_id }}
+          restore-keys: catalogue-
 
       - name: Chercher les promos du jour
+        env:
+          # flux de produits des réseaux d'affiliation : à ajouter dans Settings > Secrets and variables > Actions
+          FLUX_AWIN: ${{ secrets.FLUX_AWIN }}
+          FLUX_EFFINITY: ${{ secrets.FLUX_EFFINITY }}
         run: python3 tools/promos_du_jour.py --racine docs --nettoyer
 
       - name: Publier sur le site

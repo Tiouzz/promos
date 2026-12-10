@@ -194,7 +194,7 @@ function analyse(d) {
   const R = s => mot(s).test(t);
   if (R("baskets?|sneakers?|chaussures?|bottes?|bottines?|boots|mocassins?|derbys?|richelieu|sandales?|claquettes?|tongs?|mules?|espadrilles?|running|trainers?") ||
       (!R("pull|sweat|hoodie|veste|doudoune|parka|manteau|blouson|jean|pantalon|jogging|chemise|t-?shirt|tee|polo|gilet|robe|jupe|short|bonnet|écharpe|echarpe|casquette|sac|ensemble|maillot|polaire|coffret|survêtement|legging")
-       && (MARQUES_BASKETS.test(m) || MODELES_BASKETS.test(t)))) {
+       && (MARQUES_BASKETS.test(m) || MODELES_BASKETS.test(t) || d.type_article === "chaussures"))) {
     a.type = "chaussures"; a.nom = "Baskets";
     a.sous = R("bottes?|bottines?|boots|chelsea") ? "boot" : R("mocassins?|derbys?|richelieu|wallabee|clarks") || /clarks/i.test(m) ? "mocc"
            : R("sandales?|claquettes?|tongs?|mules?") ? "claquette" : "sneaker";
@@ -229,6 +229,16 @@ function analyse(d) {
     if (R("lunettes")) a.acc.push("lunettes");
     if (!a.acc.length) a.acc.push("sac");
     a.nom = { bonnet: "Bonnet", casquette: "Casquette", bob: "Bob", echarpe: "Écharpe", sacados: "Sac à dos", sac: "Sac", gants: "Gants", lunettes: "Lunettes" }[a.acc[0]];
+  } else if (d.type_article && d.type_article !== "haut") {   // le titre ne disait rien : le type vu sur la photo (tools/photos.py)
+    const ta = d.type_article;
+    if (ta === "veste") Object.assign(a, { type: "veste", sous: "veste", nom: "Veste" });
+    else if (ta === "bas") Object.assign(a, { type: "bas", sous: "pantalon", nom: "Pantalon" });
+    else if (ta === "ensemble") Object.assign(a, { type: "ensemble", sous: "jogging", nom: "Ensemble" });
+    else if (ta === "robe") Object.assign(a, { type: "robe", sous: "robe", nom: "Robe" });
+    else if (["sac", "bonnet", "casquette", "echarpe"].includes(ta)) {
+      const k = { sac: "sac", bonnet: "bonnet", casquette: "casquette", echarpe: "echarpe" }[ta];
+      Object.assign(a, { type: "accessoire", sous: "acc", acc: [k], nom: { sac: "Sac", bonnet: "Bonnet", casquette: "Casquette", echarpe: "Écharpe" }[k] });
+    }
   }
   if (R("carreaux|plaid|tartan|vichy|check")) a.motif = "carreaux";
   else if (R("rayée?s?|rayures|marinière|mariniere|stripes?|striped")) a.motif = "rayures";

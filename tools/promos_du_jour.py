@@ -9,12 +9,15 @@ Affiche en dernière ligne un JSON {"publier": [...], "supprimer": [...]}
 avec les chemins (relatifs à la racine) à publier et à retirer du site.
 
 Sources :
-  - LNKD (lnkd-linkdeal.fr) : bons plans mode repérés par le compte X @LinkDeal_
-  - Dealabs : rubriques mode / chaussures / sport
-  - Comptes X (optionnel, API payante) : "x_comptes" dans config.json
+  - Dealabs : flux RSS des rubriques mode / chaussures / accessoires / Nike, puis la page de chaque bon plan
+    (température, ancien prix, code, photos), dans le respect de son robots.txt
+  - flux de produits des réseaux d'affiliation (Awin, Effinity, Kwanko…) : "flux" dans config.json
+  - LNKD (lnkd-linkdeal.fr), si "lnkd_actif" : attention, son robots.txt demande aux robots de ne pas visiter le site
+Photos : tools/photos.py choisit la meilleure photo de chaque article (produit seul plutôt que porté).
 """
 import argparse
 import datetime as dt
+import email.utils
 import html
 import io
 import json
@@ -110,59 +113,204 @@ def lnkd(vus):
                 "code": code, "popularite": None,
                 "age_h": round((MAINTENANT - vus[cle]) / 3600, 1),
                 "lien": "https://lnkd-linkdeal.fr" + href.split("?")[0],
-                "image_src": img,
+                "image_src": img, "images_src": [img] if img else [],
             })
         time.sleep(1)
     return out
 
 
 # ---------------------------------------------------------------- Dealabs
-DEALABS = "https://www.dealabs.com/groupe/{g}?hide_expired=true&hide_local=true&sortBy=new&temperatureFrom=20&page={p}"
+# On respecte le robots.txt de Dealabs : pas de /search ni de paramètres de tri ou de filtre dans les adresses.
+# Les nouveaux bons plans viennent des flux RSS des rubriques (environ les dernières 24 h), puis la page
+# de chaque bon plan retenu donne la température, l'ancien prix, le code et les photos.
+DEALABS_RSS = "https://www.dealabs.com/rss/groupe/{g}"
+DEALABS_IMG = "https://static-pepper.dealabs.com/{path}/{name}/re/300x300/qt/60/{name}.jpg"
 
 
-def dealabs(groupes, max_h, pages=3):
-    out, vus = [], set()
+def dealabs_page(lien, tid):
+    """Les détails d'un bon plan, lus dans sa page (l'objet JSON qui porte son threadId)."""
+    s = fetch(lien)
+    k = s.find(f'"threadId":"{tid}"')
+    while k >= 0:
+        prof, j = 0, k
+        while j > 0:                              # remonte jusqu'à l'accolade qui ouvre l'objet
+            c = s[j]
+            if c == "}":
+                prof += 1
+            elif c == "{":
+                if prof == 0:
+                    break
+                prof -= 1
+            j -= 1
+        try:
+            obj, _ = json.JSONDecoder().raw_decode(s[j:])
+            if "temperature" in obj and "title" in obj:
+                return obj
+        except ValueError:
+            pass
+        k = s.find(f'"threadId":"{tid}"', k + 1)
+    return None
+
+
+def dealabs(groupes, max_h, pages_max=60):
+    vus, items = set(), []
     for g in groupes:
-        for p in range(1, pages + 1):
+        try:
+            s = fetch(DEALABS_RSS.format(g=g))
+        except Exception as e:
+            warn(f"Dealabs RSS {g} : {e}")
+            continue
+        for it in re.findall(r"<item>(.*?)</item>", s, re.S):
+            guid = re.search(r"<guid>(.*?)</guid>", it)
+            m = re.search(r"-(\d+)$", guid.group(1).strip()) if guid else None
+            if not m or m.group(1) in vus:
+                continue
+            titre = html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", re.search(r"<title>(.*?)</title>", it, re.S).group(1))).strip()
+            date = re.search(r"<pubDate>(.*?)</pubDate>", it)
             try:
-                s = fetch(DEALABS.format(g=g, p=p))
-            except Exception as e:
-                warn(f"Dealabs {g} p{p} : {e}")
-                break
-            page = []
-            for raw in re.findall(r"data-vue3='([^']*)'", s):
-                try:
-                    obj = json.loads(html.unescape(raw))
-                except ValueError:
+                age = (MAINTENANT - email.utils.parsedate_to_datetime(date.group(1)).timestamp()) / 3600
+            except (AttributeError, TypeError, ValueError):
+                continue
+            vus.add(m.group(1))
+            if age <= max_h and MOTS_VETEMENTS.search(titre) and not EXCLUS.search(titre):
+                items.append((m.group(1), guid.group(1).strip(), titre, age))
+        time.sleep(1)
+    out = []
+    for tid, lien, titre, age in sorted(items, key=lambda x: x[3])[:pages_max]:
+        try:
+            t = dealabs_page(lien, tid)
+        except Exception as e:
+            warn(f"Dealabs {tid} : {e}")
+            t = None
+        time.sleep(1.2)
+        if not t or t.get("type") != "Deal" or t.get("isExpired") or t.get("isLocal"):
+            continue
+        prix, ancien = t.get("price"), t.get("nextBestPrice")
+        imgs = []
+        for im in [t.get("mainImage") or {}] + list(t.get("galleryImages") or []):
+            if im.get("path") and im.get("name"):
+                u = DEALABS_IMG.format(path=im["path"], name=im["name"])
+                if u not in imgs:
+                    imgs.append(u)
+        out.append({
+            "id": "dl-" + tid, "source": "Dealabs", "marque": "",
+            "marchand": (t.get("merchant") or {}).get("merchantName") or t.get("linkHost") or "",
+            "titre": t.get("title") or titre,
+            "prix": prix, "ancien_prix": ancien if (prix and ancien and ancien > prix) else None,
+            "code": t.get("voucherCode") or "",
+            "popularite": round(t.get("temperature") or 0),
+            "age_h": round(age, 1),
+            "lien": lien,
+            "image_src": imgs[0] if imgs else "",
+            "images_src": imgs[:4],
+        })
+    return out
+
+
+# ---------------------------------------------------------------- flux de produits (affiliation)
+# Les réseaux d'affiliation (Awin, Effinity, Kwanko, Impact…) donnent à leurs éditeurs des flux de produits :
+# un fichier CSV ou XML (format Google Shopping) avec prix, ancien prix, lien et photo du produit sur fond blanc.
+# Chaque flux se déclare dans config.json ("flux") ; son adresse, qui contient souvent une clé, se met dans un
+# secret GitHub dont on donne le nom ("url_env").
+ALIAS = {
+    "id": ("aw_product_id", "product_id", "id", "g:id", "sku", "merchant_product_id"),
+    "titre": ("product_name", "title", "g:title", "name", "nom"),
+    "marque": ("brand_name", "brand", "g:brand", "marque"),
+    "marchand": ("merchant_name", "advertiser_name", "programname", "program_name", "marchand"),
+    "prix_promo": ("sale_price", "g:sale_price", "search_price", "prix_promo"),
+    "prix": ("price", "g:price", "store_price", "prix"),
+    "ancien": ("rrp_price", "product_price_old", "old_price", "base_price", "ancien_prix", "price_old"),
+    "lien": ("aw_deep_link", "deeplink", "deep_link", "link", "g:link", "url", "buyurl", "lien"),
+    "image": ("merchant_image_url", "aw_image_url", "large_image", "image_link", "g:image_link", "imageurl", "image_url", "image"),
+    "categorie": ("category_name", "merchant_category", "product_type", "g:product_type", "google_product_category", "categorie"),
+}
+
+
+def _champ(ligne, cle):
+    for a in ALIAS[cle]:
+        v = ligne.get(a)
+        if v not in (None, ""):
+            return str(v).strip()
+    return ""
+
+
+def lignes_flux(data):
+    import csv
+    import gzip
+    import xml.etree.ElementTree as ET
+    if data[:2] == b"\x1f\x8b":
+        data = gzip.decompress(data)
+    txt = data.decode("utf-8-sig", "replace")
+    if txt.lstrip().startswith("<"):
+        racine = ET.fromstring(txt)
+        for it in racine.iter():
+            if it.tag.split("}")[-1] not in ("item", "entry", "product"):
+                continue
+            d = {}
+            for e in it:
+                nom = e.tag.split("}")[-1]
+                cle = ("g:" + nom) if e.tag.startswith("{http://base.google.com") else nom
+                d[cle] = (e.text or e.get("href") or "").strip()
+            yield d
+        return
+    entete = txt.split("\n", 1)[0]
+    sep = max(",;\t|", key=entete.count)
+    yield from csv.DictReader(io.StringIO(txt), delimiter=sep)
+
+
+def flux(defs, vus, c):
+    out = []
+    marques = c.get("marques_prioritaires", [])
+    for f in defs:
+        nom = f.get("nom") or "Flux"
+        url = os.environ.get(f["url_env"], "") if f.get("url_env") else f.get("url", "")
+        if not url:
+            continue                              # flux déclaré mais pas encore branché
+        try:
+            data = fetch(url, binary=True)
+        except Exception as e:
+            warn(f"flux {nom} : {e}")
+            continue
+        garde = []
+        try:
+            for l in lignes_flux(data):
+                titre = _champ(l, "titre")
+                promo, prix, ancien = prix_txt(_champ(l, "prix_promo")), prix_txt(_champ(l, "prix")), prix_txt(_champ(l, "ancien"))
+                if promo and prix and promo < prix and not ancien:
+                    ancien = prix
+                p = promo or prix
+                if not titre or not p or not ancien or ancien <= p:
                     continue
-                if obj.get("name") != "ThreadMainListItemNormalizer":
+                remise = 100 * (ancien - p) / ancien
+                marque = _champ(l, "marque")
+                texte = f"{titre} {_champ(l, 'categorie')}"
+                if remise < f.get("remise_min", 30) or EXCLUS.search(titre) or not MOTS_VETEMENTS.search(texte):
                     continue
-                t = obj["props"]["thread"]
-                if t.get("type") != "Deal" or t.get("isExpired") or t.get("isLocal"):
+                if f.get("marques_seulement", True) and not trouve(f"{marque} {titre}", marques):
                     continue
-                img = t.get("mainImage") or {}
-                prix, ancien = t.get("price"), t.get("nextBestPrice")
-                page.append({
-                    "id": "dl-" + str(t["threadId"]), "source": "Dealabs",
-                    "marque": "",
-                    "marchand": (t.get("merchant") or {}).get("merchantName") or t.get("linkHost") or "",
-                    "titre": t["title"],
-                    "prix": prix, "ancien_prix": ancien if (prix and ancien and ancien > prix) else None,
-                    "code": t.get("voucherCode") or "",
-                    "popularite": round(t.get("temperature") or 0),
-                    "age_h": round((MAINTENANT - t["publishedAt"]) / 3600, 1),
-                    "lien": f"https://www.dealabs.com/bons-plans/{t['titleSlug']}-{t['threadId']}",
-                    "image_src": (f"https://static-pepper.dealabs.com/{img['path']}/{img['name']}/re/300x300/qt/60/{img['name']}.jpg"
-                                  if img.get("path") else ""),
-                })
-            for d in page:
-                if d["id"] not in vus:
-                    vus.add(d["id"])
-                    out.append(d)
-            time.sleep(2)
-            if not page or min(d["age_h"] for d in page) > max_h:
-                break
-    return [d for d in out if d["age_h"] <= max_h and MOTS_VETEMENTS.search(d["titre"])]
+                garde.append((remise, l, titre, marque, p, ancien))
+        except Exception as e:
+            warn(f"flux {nom} illisible : {e}")
+            continue
+        garde.sort(key=lambda x: -x[0])
+        for remise, l, titre, marque, p, ancien in garde[:f.get("max", 40)]:
+            cle = f"fx-{norm_id(nom)}-{norm_id(_champ(l, 'id') or titre)}"
+            vus.setdefault(cle, MAINTENANT)
+            img = _champ(l, "image")
+            out.append({
+                "id": cle, "source": nom, "marque": marque,
+                "marchand": _champ(l, "marchand"),
+                "titre": titre if marque.lower() in titre.lower() else f"{marque} {titre}".strip(),
+                "prix": p, "ancien_prix": ancien, "code": "", "popularite": None,
+                "age_h": round((MAINTENANT - vus[cle]) / 3600, 1),
+                "lien": _champ(l, "lien"),
+                "image_src": img, "images_src": [img] if img else [],
+            })
+    return out
+
+
+def norm_id(s):
+    return re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", s.lower()).encode("ascii", "ignore").decode())[:40].strip("-")
 
 
 # ---------------------------------------------------------------- tri
@@ -172,7 +320,10 @@ def trouve(titre, mots):
 
 
 def score(d, c):
-    pop = d["popularite"] if d["popularite"] is not None else c.get("lnkd_popularite_equivalente", 300)
+    equiv = c.get("popularite_equivalente", {})        # sources sans votes (LNKD, flux) : une valeur fixe
+    pop = d["popularite"] if d["popularite"] is not None else equiv.get(d["source"], 80)
+    if d["popularite"] is not None and d["age_h"] < 6:   # tout juste publié : les votes n'ont pas encore eu le temps
+        pop = max(pop, 60)
     s = math.log10(max(pop, 1)) * 10
     if d["ancien_prix"] and d["prix"]:
         d["remise_pct"] = round(100 * (d["ancien_prix"] - d["prix"]) / d["ancien_prix"])
@@ -204,6 +355,9 @@ def fusion(deals):
                 break
         if double and double["source"] != d["source"]:
             double.setdefault("aussi_sur", []).append({"source": d["source"], "lien": d["lien"]})
+            for u in d.get("images_src") or []:          # ses photos peuvent être meilleures
+                if u not in double.setdefault("images_src", []):
+                    double["images_src"].append(u)
         elif double:
             continue                         # même promo publiée deux fois par la même source
         else:
@@ -225,6 +379,9 @@ def planche(items, chemin, cote=240, colonnes=6):
         except Exception as e:
             warn(f"image {d['id']} : {e}")
             continue
+        if d.get("cadre"):
+            x0, y0, x1, y1 = d["cadre"]
+            im = im.crop((int(x0 * im.width), int(y0 * im.height), int(x1 * im.width), int(y1 * im.height)))
         im.thumbnail((cote - 12, cote - 12))
         x = (i % colonnes) * cote + (cote - im.width) // 2
         y = (i // colonnes) * cote + (cote - im.height) // 2
@@ -262,10 +419,17 @@ def main():
         l = lnkd(vus)
         sources.append(f"LNKD ({len(l)})")
         tous += l
-    dl = dealabs(c.get("dealabs_groupes", ["mode", "chaussures", "vetements-de-sport", "mode-accessoires"]),
-                 c.get("heures_max", 48))
+    dl = dealabs(c.get("dealabs_groupes", ["mode", "chaussures", "mode-accessoires", "nike"]),
+                 c.get("heures_max", 48), c.get("dealabs_pages_max", 60))
     sources.append(f"Dealabs ({len(dl)})")
     tous += dl
+    fx = flux(c.get("flux", []), vus, c)
+    for nom in sorted({d["source"] for d in fx}):
+        sources.append(f"{nom} ({sum(1 for d in fx if d['source'] == nom)})")
+    tous += fx
+    for s_ in sources:
+        if s_.endswith("(0)"):
+            warn(f"source vide aujourd'hui : {s_}")
 
     ok = [d for d in tous if not EXCLUS.search(d["titre"]) and d["prix"]]
     ok = fusion(ok)
@@ -286,9 +450,16 @@ def main():
         d["nouveau"] = d["age_h"] <= 24
 
     jour = dt.datetime.now(PARIS).date().isoformat()
+    if c.get("tri_photos", True):             # la meilleure photo de chaque article (produit seul si possible)
+        try:
+            import photos
+            photos.choisir_photos(ok, tous, warn)
+        except ImportError as e:
+            warn(f"photos : module absent ({e})")
     grille = planche(ok, os.path.join(R, "img", f"{jour}.jpg"))
     for d in ok:                              # photo en grand format pour les vidéos
         src = d.pop("image_src", "") or ""
+        d.pop("images_src", None)
         d["image"] = (src.replace("w=384", "w=828").replace("/re/300x300/qt/60/", "/re/768x768/qt/70/")
                       if src.startswith("https://") else "")
 
