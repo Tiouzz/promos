@@ -115,13 +115,16 @@ const COMPIL = (() => {
         : MARIO_ON && k % 2 === 0 && repliques(suivant.qui).length ? tire(repliques(suivant.qui)) : suivant.qui === S0.qui ? tire(T_ENCORE) : tire(T_LIEN);
       S0.parleLien = !suivant ? S0.qui : suivant.qui;
     });
+    // essayage (marionnettes) : la personnalité porte le vêtement si la photo le montre seul sur fond uni
+    for (const S0 of PS) S0.essai = MARIO_ON && S0.d.photo === "produit" && (S0.d.photo_seul == null || S0.d.photo_seul >= .7)
+      ? MARIO.vetement(S0.img, S0.a.type) : null;
     const top = PS[N - 1];
     INFO = { n: N, max: top.remise, marque: top.marque || top.nom.toUpperCase(), total };
     INFO.lignes = ACCROCHES[hash(d.jour || "") % ACCROCHES.length](INFO);
     DUREE_C = ACC + N * SEG + FIN;
     CUES_C = sons();
     scene = null;
-    return { n: N, duree: DUREE_C, decors: PS.map(s => s.decor), porteurs: PS.map(s => s.qui), total };
+    return { n: N, duree: DUREE_C, decors: PS.map(s => s.decor), porteurs: PS.map(s => s.qui), total, essayages: PS.filter(s => s.essai).length };
   }
 
   /* ------------------------------------------------------------ scènes 3D */
@@ -468,8 +471,9 @@ const COMPIL = (() => {
     else if ((t + ph) % 3.3 < .1) q.expr = "yeux";
     if (o.joie) { const j = Math.abs(Math.sin(t * 9 + ph)); q.y -= j * .045 * hp; q.sy *= 1 + .03 * j; }
     if (o.secoue) q.x += Math.sin(t * 61) * o.secoue * hp * .012;
-    MARIO.dessine(g, C.pup, q);
-    return MARIO.haut(C.pup, q);
+    if (o.habit) q.habit = o.habit;
+    const essai = MARIO.dessine(g, C.pup, q);
+    return { ...MARIO.haut(C.pup, q), essai };
   }
   function entreeMario(mouv, u) {                  // l'entrée du porteur : glisse, saute ou tourne sur lui-même
     if (mouv === "defile") { const q = eOut(prog(u, .1, .9)); return { x: lerp(-2.6, 0, q), rot: -.14 * (1 - q) * Math.sin(u * 14), saut: .08 * Math.abs(Math.sin(u * 14)) * (1 - q) }; }
@@ -519,9 +523,11 @@ const COMPIL = (() => {
       cam = solo ? [v3(xw + .05, y0() + 1.25, 0), lerp(2.0, 1.85, eOut(prog(lt, 0, 1.3))), 1080, v3(.25, .05, 1), 30]
         : [v3(xa - .05, y0() + 1.25, -.1), lerp(2.0, 1.85, eOut(prog(lt, 0, 1.3))), 1080, v3(-.25, .05, 1), 30];
     } else if (u < B.quest) {
-      const lt = u - B.gp;                          // gros plan : la personnalité et le produit
+      const lt = u - B.gp;                          // gros plan : la personnalité et le produit (ou le vêtement qu'elle porte)
       oW = { t, tete: .05 * Math.sin(lt * 3) }; tCarte = lerp(.5, .62, eOut(prog(lt, 0, .4)));
-      cam = [v3(.33, y0() + 1.1, 0), lerp(2.0, 1.75, eOut(prog(lt, 0, 1.3))), 1150, v3(.2, .05, 1), 30];
+      const ty = S0.essai ? { chaussures: .32, bas: .62 }[S0.essai.type] ?? 1.05 : 1.1, cx2 = S0.essai ? .05 : .33;
+      const zoom = !S0.essai ? 1 : ty < .5 ? .8 : ty > 1 ? 1.12 : 1;   // vêtement porté : on garde la tête dans le cadre
+      cam = [v3(cx2, y0() + ty, 0), lerp(2.0, 1.75, eOut(prog(lt, 0, 1.3))) * zoom, 1150, v3(.2, .05, 1), 30];
     } else if (u < B.act) {
       const lt = u - B.quest, zz = eInOut(prog(lt, m - .1, m + .2));
       oA = { t, parle: lt < Math.min(m, 1.1) }; oW = { t, parle: lt >= m && lt < m + 1.0, expr: lt >= m + 1.0 ? "base" : undefined };
@@ -539,11 +545,17 @@ const COMPIL = (() => {
       cam = [v3(lerp(xc, x, av), y0() + lerp(1.0, 1.2, av), 0), lerp(3.0, 2.2, av), 1150, v3(0, .08, 1), 32];
       pCarte = 1 - prog(lt, 0, .25);
     }
+    const R0 = .95;                                // l'essayage : le vêtement apparaît sur elle à la fin de son entrée
+    if (S0.essai) oW.habit = { V: S0.essai, p: prog(u, R0, R0 + .3) };
     K.focus(v3(cam[0].x, 0, 0)); K.vue(...cam); K.rendre(t);
     let aA = null, aW;
     if (!solo) aA = marionnette(autreQ, xa, -.15 + (oA.z || 0), oA);
     aW = marionnette(porte, xw + (oW.x || 0), oW.z || 0, oW);
-    const tenue = carteTenue(S0, xw + (oW.x || 0), oW.z || 0, cote, u < B.act ? pCarte : 1, t, tCarte);
+    const tenue = S0.essai ? aW.essai : carteTenue(S0, xw + (oW.x || 0), oW.z || 0, cote, u < B.act ? pCarte : 1, t, tCarte);
+    if (S0.essai && aW.essai && u >= R0 && u < R0 + .6) {
+      etincelles(aW.essai.x, aW.essai.y, aW.essai.w * .55, u - R0);
+      flash(.3 * (1 - prog(u, R0, R0 + .12)));
+    }
     if (u >= B.act && u < B.prix) {               // la vraie photo vient remplir l'écran
       const lt = u - B.act, dur = B.prix - B.act, q = eInOut(prog(lt, .1, dur * .8)), lancer = S0.variante === "lancer";
       const d0 = tenue || { x: W / 2, y: H / 2, w: 300 };
@@ -597,6 +609,7 @@ const COMPIL = (() => {
     }
     PS.forEach((S0, k) => {
       const a = ACC + k * SEG, q = voix(S0.qui), qa = voix(autre(S0.qui)), m = (B.act - B.quest) * .5;
+      if (S0.essai) c.push([a + .93, "etincelle", .15], [a + .96, "pop", .35, 1250]);
       if (S0.mouv === "tour") c.push([a + .2, "whoosh", .4, .7, 300, 2600], [a + 1.05, "boing", .25]);
       else if (S0.mouv === "saut") c.push([a + .38, "montee", .12, .5], [a + 1.0, "boom", .5]);
       else for (let tt = a + .3; tt < a + 1.4; tt += .45) c.push([tt, "pas", .22]);

@@ -288,7 +288,7 @@ def donnees_compil(promos, o):
     return {"format": "compil", "jour": o["jour"], "casting": o.get("casting") or [], "promos": [{
         "titre": p["titre"], "marque": p.get("marque") or "", "prix": p["prix"],
         "ancien_prix": p.get("ancien_prix"), "remise_pct": p.get("remise_pct"), "code": p.get("code") or "",
-        "type_article": p.get("type_article"),
+        "type_article": p.get("type_article"), "photo": p.get("photo"), "photo_seul": p.get("photo_seul"),
         "image": image_data_url(o["racine"], o["jour"], o["grille"], p)} for p in promos]}
 
 

@@ -72,6 +72,8 @@ def type_article(titre):
         return "casquette"
     if R("echarpes?|snood|coffret"):
         return "echarpe"
+    if R("gants?|moufles?|ceintures?|lunettes|montres?|chaussettes|bijoux|portefeuilles?"):
+        return "accessoire"
     if R("veste|doudoune|parka|manteau|blouson|coupe-vent|polaire|gilet|anorak|trench|bomber|softshell|puffer"):
         return "veste"
     if R("robe"):
@@ -304,12 +306,13 @@ def choisir_photos(choix, tous, warn=print, catalogue=None):
         i = int(np.argmax(sl))
         d["image_src"] = ims[i][0]
         d["photo"] = "produit" if sl[i] >= .5 else "portee"
+        d["photo_seul"] = round(float(sl[i]), 3)      # certitude que la photo montre le produit seul (essayage des vidéos)
         if d["photo"] == "produit" or t not in PRODUIT_SEUL:
             continue
         boite, sc, ec = clip.cadre(ims[i][1], t)
         x, sim = cat.cherche(np, d, t, ec, .74)
         if x:
-            d["image_src"], d["photo"], d["photo_de"] = x["image"], "produit", x["id"]
+            d["image_src"], d["photo"], d["photo_de"], d["photo_seul"] = x["image"], "produit", x["id"], .8
         elif sc >= .75:
             d["photo"], d["cadre"] = "recadree", list(boite)
     cat.enregistre()

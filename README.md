@@ -104,6 +104,14 @@ telles quelles, en 2D par-dessus les décors 3D : fond enlevé automatiquement, 
 s'incline, bouche qui s'ouvre quand elle parle, clignements des yeux, respiration, entrées en sautant, en glissant
 ou en tournant, photo du produit brandie à côté d'elle, bulles avec ses répliques.
 
+**Essayage** : quand la photo montre le vêtement seul sur un fond uni (haut, veste, robe, ensemble, pantalon ou
+chaussures), la personnalité le porte. Il apparaît sur elle dans un éclat d'étincelles à la fin de son entrée,
+découpé et posé sur son corps comme sur une poupée à habiller (avec un liseré blanc d'autocollant). Le gros plan se
+cale sur le vêtement (les pieds pour des chaussures), puis la vraie photo s'envole depuis le vêtement. Pas
+d'essayage, et la photo brandie à la place, quand la photo montre quelqu'un qui le porte (de la peau visible, un
+mannequin coupé par le bord de la photo, des jambes sous un haut), plusieurs articles ou un fond chargé. Le duo
+signature, lui, porte toujours le produit : même pièce, même couleur.
+
 ```
 python3 tools/videos.py --racine docs --sortie videos --format compil --casting auto
 ```
