@@ -8,7 +8,7 @@ const M3D = (() => {
   let R = null, S = null, CAM = null, soleil = null, hemi = null, ciel = null;
   let perso = null, carte3d = null, voile = null, cfg = null, anim = [], TOON = false, GRAD = null, contourMat = null;
   let CW = 0, CH = 0, VIGNETTE = null;                       // taille (px) de la texture de la carte produit, marges comprises
-  let POP = false, TRAME = false, SPOTS = null, FOCUS3 = null, persos = [];   // style « pop » (trame), plans à plusieurs personnages
+  let POP = false, BLOC = false, TRAME = false, SPOTS = null, FOCUS3 = null, persos = [];   // style « pop » (trame), plans à plusieurs personnages
   const MARGE = 80;
   const v3 = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 
@@ -499,9 +499,10 @@ const M3D = (() => {
   function surTete(rt, ax, ay, k = 1) { return v3(rt * k * Math.sin(ax) * Math.cos(ay), rt * k * Math.sin(ay), rt * k * Math.cos(ax) * Math.cos(ay)); }
 
   function creePerso(p) {
-    TRAME = POP;
-    const f = p.genre === "f", rT = p.sig ? TETE_SIG.r : TOON ? .25 : .215, peau = mat(p.peau, { rough: .55 }), cheveux = mat(p.cheveux, { rough: .6 });
+    TRAME = POP && !BLOC;
+    const f = p.genre === "f", rT = p.carica ? TETE_CAR.r * TETE_CAR.k : p.sig ? TETE_SIG.r : TOON ? .25 : .215, peau = mat(p.peau, { rough: .55 }), cheveux = mat(p.cheveux, { rough: .6 });
     const ZS = .74;                                   // le torse est ovale (moins profond que large)
+    const L = p.carrure || 1, La = 1 + (L - 1) * .55;  // carrure : les caricatures sont trapues (torse, bras et jambes plus larges)
     const racine = new T.Group(), corps = new T.Group(); racine.add(corps); S.add(racine);
     racine.scale.setScalar(p.taille);
     const pp = { racine, corps, jambes: [], bras: [], rT, p };
@@ -509,14 +510,14 @@ const M3D = (() => {
     const b = p.bas, nues = !!p.robe || b.sous === "jupe" || b.sous === "short";
     const mBas = tissu(b.col);
     // bassin
-    const bassin = boule(.168, p.robe ? tissu(p.robe.col, p.robe.motif) : mBas, corps, 0, 0, 0, { contour: true }); bassin.scale.set(1, .62, ZS);
+    const bassin = boule(.168 * L, p.robe ? tissu(p.robe.col, p.robe.motif) : mBas, corps, 0, 0, 0, { contour: true }); bassin.scale.set(1, .62, ZS);
     // jambes
-    const largeur = { legging: .078, jogging: .097, cargo: .1, short: .1 }[b.sous] || .092;
+    const largeur = ({ legging: .078, jogging: .097, cargo: .1, short: .1 }[b.sous] || .092) * L;
     for (const s of [1, -1]) {
-      const cuisse = new T.Group(); cuisse.position.set(s * .092, 0, 0); corps.add(cuisse);
+      const cuisse = new T.Group(); cuisse.position.set(s * .092 * L, 0, 0); corps.add(cuisse);
       const genou = new T.Group(); genou.position.y = -DIM.cuisse; cuisse.add(genou);
       const cheville = new T.Group(); cheville.position.y = -DIM.tibia; genou.add(cheville);
-      if (nues) { capsule(.074, DIM.cuisse, peau, cuisse); capsule(.063, DIM.tibia, peau, genou); }
+      if (nues) { capsule(.074 * La, DIM.cuisse, peau, cuisse); capsule(.063 * La, DIM.tibia, peau, genou); }
       if (b.sous === "short" && !p.robe) capsule(largeur, DIM.cuisse * .55, mBas, cuisse);
       else if (!nues) {
         capsule(largeur, DIM.cuisse, mBas, cuisse);
@@ -524,15 +525,16 @@ const M3D = (() => {
         if (b.sous === "jogging") { const r = mesh(new T.TorusGeometry(largeur * .78, .018, 8, 18), tissu(shade(b.col, -.12)), genou, 0, -DIM.tibia + .04, 0); r.rotation.x = PI / 2; }
         if (b.sous === "cargo") rboite(.03, .12, .1, .012, tissu(shade(b.col, -.1)), cuisse, s * (largeur + .005), -DIM.cuisse * .55, 0);
       }
-      chaussure(p.chaussures, cheville, s, f, peau);
+      chaussure(p.chaussures, cheville, s, f, peau, La);
       pp.jambes.push({ cuisse, genou, cheville, s });
     }
     // torse
     const torse = new T.Group(); torse.position.y = .02; corps.add(torse); pp.torse = torse;
     const h = p.haut, ample = { pull: 1.05, sweat: 1.07, hoodie: 1.07, chemise: 1.01, maillot: 1.02, debardeur: .97 }[h.sous] || 1;
-    const prof = profilTorse(f, p.robe ? .98 : ample);
+    const prof = profilTorse(f, (p.robe ? .98 : ample) * L);
     const mHaut = p.robe ? tissu(p.robe.col, p.robe.motif) : tissu(h.col, h.motif, h.second);
     const corpsTorse = mesh(new T.LatheGeometry(prof, 40), mHaut, torse, 0, 0, 0, { contour: true }); corpsTorse.scale.z = ZS;
+    if (p.ventre && !p.veste) boule(.165 * L, mHaut, torse, 0, .17, .045, { seg: 28, contour: true }).scale.set(1.08, .9, .95 * p.ventre);   // bedaine de tonton
     const avant = y => rayonA(prof, y) * ZS;
     const fonce = c => tissu(shade(c, -.16));
     cyl(.056, .06, .1, peau, torse, 0, .55, 0, { seg: 16 });
@@ -554,15 +556,15 @@ const M3D = (() => {
     }
     // jupe ou robe
     if (p.robe || b.sous === "jupe") {
-      const c = p.robe ? p.robe.col : b.col, long = p.robe ? -.5 : -.4, larg = p.robe ? .31 : .27;
-      const jupe = mesh(new T.LatheGeometry([new T.Vector2(.152, .06), new T.Vector2(.165, -.05), new T.Vector2(larg * .85, long * .6), new T.Vector2(larg, long), new T.Vector2(larg - .01, long - .012)], 40), p.robe ? mHaut : tissu(c), corps, 0, 0, 0, { contour: true });
+      const c = p.robe ? p.robe.col : b.col, long = p.robe ? -.5 : -.4, larg = (p.robe ? .31 : .27) * L;
+      const jupe = mesh(new T.LatheGeometry([new T.Vector2(.152 * L, .06), new T.Vector2(.165 * L, -.05), new T.Vector2(larg * .85, long * .6), new T.Vector2(larg, long), new T.Vector2(larg - .01, long - .012)], 40), p.robe ? mHaut : tissu(c), corps, 0, 0, 0, { contour: true });
       jupe.material.side = T.DoubleSide; jupe.scale.z = .86; pp.jupe = jupe;
     }
     // veste
     const v = p.veste;
     if (v) {
       const sous = v.sous, ouverte = sous === "veste" || sous === "manteau", gonfle = sous === "doudoune";
-      const pv = profilTorse(f, gonfle ? 1.18 : 1.08, .01, sous === "manteau" ? -.42 : -.05);
+      const pv = profilTorse(f, (gonfle ? 1.18 : 1.08) * L, .01, sous === "manteau" ? -.42 : -.05);
       if (sous === "polaire" || gonfle) pv.push(new T.Vector2(.075, .58), new T.Vector2(.07, .6));
       const gap = ouverte ? .62 : 0, mv = tissu(v.col);
       if (ouverte) mv.side = T.DoubleSide;
@@ -572,7 +574,7 @@ const M3D = (() => {
       if (!ouverte) { const pts = []; for (let y = pv[0].y + .02; y < .56; y += .04) pts.push(v3(0, y, av(y) + .004)); mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts), 24, .006, 6), mat(shade(v.col, -.35), { rough: .4, metal: .3 }), torse, 0, 0, 0, { ombre: false }); }
       if (sous === "blouson") { const o = mesh(new T.TorusGeometry(pv[0].x - .002, .026, 10, 40), fonce(v.col), torse, 0, pv[0].y + .02, 0); o.rotation.x = PI / 2; o.scale.y = ZS + .04; }
       if (ouverte) {
-        for (const s of [-1, 1]) { const rev = rboite(.06, .2, .012, .005, fonce(v.col), torse, s * .065, .43, av(.43) + .006); rev.rotation.z = s * .38; rev.rotation.x = -.25; }
+        for (const s of [-1, 1]) { const rev = rboite(.06 * L, .2, .012, .005, fonce(v.col), torse, s * .065 * L, .43, av(.43) + .006); rev.rotation.z = s * .38; rev.rotation.x = -.25; }
         if (sous === "manteau") for (let i = 0; i < 3; i++) boule(.012, mat(shade(v.col, -.45)), torse, .11, .3 - i * .12, av(.3 - i * .12) * .96, { seg: 8 });
       } else { const c = cyl(.078, .085, .07, mv, torse, 0, .54, 0, { ouvert: true, seg: 24 }); c.material.side = T.DoubleSide; c.scale.z = .85; }
       pp.veste = shell;
@@ -580,14 +582,14 @@ const M3D = (() => {
     // bras
     const manche = v && !v.sansManches ? { col: v.col, long: "longues", sous: v.sous } : p.robe ? { col: p.robe.col, long: "courtes", sous: "tee", motif: p.robe.motif } : { col: h.col, long: h.manches, sous: h.sous, motif: h.motif, second: h.second };
     const mM = manche.col === (v && v.col) ? tissu(v.col) : tissu(manche.col, manche.motif, manche.second);
-    const rm = manche.sous === "doudoune" ? .094 : ["pull", "sweat", "hoodie", "blouson", "polaire"].includes(manche.sous) ? .074 : .07;
+    const rm = (manche.sous === "doudoune" ? .094 : ["pull", "sweat", "hoodie", "blouson", "polaire"].includes(manche.sous) ? .074 : .07) * La;
     const gants = p.acc.gants && p.acc.gants.col;
     for (const s of [1, -1]) {
-      const epaule = new T.Group(); epaule.position.set(s * (f ? .165 : .18), DIM.epY, 0); torse.add(epaule);
+      const epaule = new T.Group(); epaule.position.set(s * (f ? .165 : .18) * L, DIM.epY, 0); torse.add(epaule);
       const coude = new T.Group(); coude.position.y = -DIM.bras; epaule.add(coude);
       const main = new T.Group(); main.position.y = -DIM.avb; coude.add(main);
-      capsule(.055, DIM.bras, peau, epaule); capsule(.05, DIM.avb, peau, coude);
-      boule(.062, gants ? tissu(gants) : peau, main, 0, -.035, 0, { contour: true }).scale.set(.9, 1.1, .8);
+      capsule(.055 * La, DIM.bras, peau, epaule); capsule(.05 * La, DIM.avb, peau, coude);
+      boule(.062 * La, gants ? tissu(gants) : peau, main, 0, -.035, 0, { contour: true }).scale.set(.9, 1.1, .8);
       if (manche.long !== "aucune") {
         boule(rm + .004, mM, epaule, 0, 0, 0, { contour: true });
         if (manche.long === "courtes") capsule(rm + .004, DIM.bras * .42, mM, epaule);
@@ -615,8 +617,22 @@ const M3D = (() => {
       for (const s of [-1, 1]) { const pts = []; for (let k = 0; k < 32; k++) { const a = k / 32 * 2 * PI; pts.push(v3(s * .095, .3 + Math.sin(a) * .19, Math.cos(a) * .15 - .01)); } mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts, true), 40, .014, 6, true), mat(shade(c, -.3)), torse, 0, 0, 0, { ombre: false }); }
     }
     // tête
-    const tete = new T.Group(); tete.position.y = .575 + rT * (p.sig ? .86 : .92); torse.add(tete); pp.tete = tete;
-    if (p.sig) { teteSignature(pp, p, tete, peau); accessoiresTete(pp, p, .29); }
+    // cravate, collier de perles, chaîne en or (les caricatures)
+    if (p.cravate) {
+      const mC = mat(p.cravate, { tissu: true }), z = avant(.4) + .012;
+      rboite(.05, .042, .032, .012, mC, torse, 0, .505, avant(.5) + .016, { contour: true }).rotation.x = -.25;
+      const sh = new T.Shape(); sh.moveTo(-.02, 0); sh.lineTo(.02, 0); sh.lineTo(.036, -.28); sh.lineTo(0, -.325); sh.lineTo(-.036, -.28); sh.closePath();
+      const lame = mesh(new T.ExtrudeGeometry(sh, { depth: .01, bevelEnabled: false }), mC, torse, 0, .49, z, { contour: true }); lame.rotation.x = -.1;
+    }
+    if (p.collier) { const mP = mat(p.collier, { rough: .2 }); for (let i = 0; i < 22; i++) { const a = i / 22 * 2 * PI; boule(.0135, mP, torse, Math.sin(a) * .088, .53 - .045 * (1 + Math.cos(a)) / 2, Math.cos(a) * .08 + .012, { seg: 10, ombre: false }); } }
+    if (p.chaine) {
+      const pts = []; for (let i = 0; i < 40; i++) { const a = i / 40 * 2 * PI; pts.push(v3(Math.sin(a) * .09, .535 - .09 * Math.pow((1 + Math.cos(a)) / 2, 2), Math.cos(a) * .082 + .01 + .03 * (1 + Math.cos(a)) / 2)); }
+      const mO = mat("#ffc83a", { rough: .25, metal: .6 }); mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts, true), 60, .0065, 6, true), mO, torse, 0, 0, 0, { ombre: false });
+      boule(.022, mO, torse, 0, .43, .135, { seg: 12, contour: true }).scale.set(1, 1.2, .4);
+    }
+    const tete = new T.Group(); tete.position.y = p.carica ? .575 + TETE_CAR.r * TETE_CAR.sc[1] * TETE_CAR.k * .84 : .575 + rT * (p.sig ? .86 : .92); torse.add(tete); pp.tete = tete;
+    if (p.carica) { teteCarica(pp, p, tete, peau); accessoiresTete(pp, p, .3); }
+    else if (p.sig) { teteSignature(pp, p, tete, peau); accessoiresTete(pp, p, .29); }
     else {
     boule(rT, peau, tete, 0, 0, 0, { seg: 40, contour: true }).scale.set(1, 1.04, .97);
     for (const s of [-1, 1]) boule(.036, peau, tete, s * rT * .97, -.01, 0, { seg: 14 }).scale.set(.55, 1, .85);
@@ -649,8 +665,8 @@ const M3D = (() => {
     TRAME = false;
     return pp;
   }
-  function chaussure(c, cheville, s, f, peau) {
-    const g = new T.Group(); g.position.y = -DIM.cheville; cheville.add(g);
+  function chaussure(c, cheville, s, f, peau, k = 1) {
+    const g = new T.Group(); g.position.y = -DIM.cheville; g.scale.set(k, 1, k); cheville.add(g);
     const semelle = mat(c.semelle || "#f3f2ee", { rough: .7 }), dessus = mat(c.col, { rough: .55, tissu: c.sous === "sneaker" });
     if (c.sous === "claquette") {
       boule(.05, peau, g, 0, .045, .05, { seg: 14 }).scale.set(1, .55, 2.2);
@@ -722,14 +738,14 @@ const M3D = (() => {
   // coque (crâne, cheveux) : nappe paramétrée, avec un bord inférieur thMax(ph) bien net (frange, nuque) et un rayon qui peut s'évaser
   function coque(r, p, sc, thMax, o = {}) {
     const ws = o.ws || 72, hs = o.hs || 28, ph0 = o.ph0 ?? -PI, ph1 = o.ph1 ?? PI, th0 = o.th0 || 0, evase = o.evase || (() => 1);
-    const pos = [], nor = [], idx = [];
+    const pos = [], nor = [], idx = [], uv = [];
     for (let j = 0; j <= hs; j++) for (let i = 0; i <= ws; i++) {
       const ph = lerp(ph0, ph1, i / ws), th = lerp(typeof th0 === "function" ? th0(ph) : th0, thMax(ph), j / hs);
       const { P, n } = surSuper(dirSph(Math.max(th, 1e-4), ph), r, p, sc), k = evase(th, ph);
-      pos.push(P.x * k, P.y * k, P.z * k); nor.push(n.x, n.y, n.z);
+      pos.push(P.x * k, P.y * k, P.z * k); nor.push(n.x, n.y, n.z); uv.push(i / ws, 1 - j / hs);
     }
     for (let j = 0; j < hs; j++) for (let i = 0; i < ws; i++) { const a = j * (ws + 1) + i, b = a + ws + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
-    const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); geo.setAttribute("normal", new T.Float32BufferAttribute(nor, 3)); geo.setIndex(idx);
+    const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); geo.setAttribute("normal", new T.Float32BufferAttribute(nor, 3)); geo.setAttribute("uv", new T.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
     return geo;
   }
   const lisse = (a, b, x) => { const u = clamp((x - a) / (b - a)); return u * u * (3 - 2 * u); };
@@ -855,7 +871,7 @@ const M3D = (() => {
   };
   function expressionSig(pp, expr, t, o = {}) {
     const E = EXPR_SIG[expr] || EXPR_SIG.malin, V = pp.visage;
-    const cligne = (t + (pp.p.sig === "elle" ? 1.3 : 0)) % 3.4 < .1 && expr !== "clin";
+    const cligne = (t + (pp.p.sig === "elle" ? 1.3 : pp.p.carica ? (hash(pp.p.carica.nom || "") % 30) / 10 : 0)) % 3.4 < .1 && expr !== "clin";
     V.yeux.forEach((y, i) => {
       const k = cligne ? 1 : E.paup[i];
       y.e.visible = k < .85; y.ferme.visible = k >= .85;
@@ -870,6 +886,130 @@ const M3D = (() => {
     V.coin.visible = bouche === "coin"; V.grand.visible = bouche === "grand"; V.rond.visible = bouche === "rond"; V.plat.visible = bouche === "plat";
     if (bouche === "rond") V.rond.scale.set(.03, E.petit ? .046 : .038, .016);
     if (pp.boucles) pp.boucles.forEach((e, i) => { e.rotation.z = .25 * Math.sin(t * 5.3 + i * 2); e.rotation.x = .15 * Math.sin(t * 4.1 + i); });
+  }
+
+  /* ------------------------------------------------------------ caricatures : grosse tête carrée, gros nez, style « figurine » */
+  const TETE_CAR = { r: .27, p: 4.2, sc: [1, 1.1, .94], k: 1.45 };
+  function texCheveux(col, graine) {               // cheveux peints : des mèches plus claires et plus foncées
+    return repete(toile(256, 256, x => {
+      const r = rng(graine); x.fillStyle = col; x.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 150; i++) {
+        const clair = r() < .5, x0 = r() * 256;
+        x.strokeStyle = shade(col, clair ? .14 + r() * .14 : -.16 - r() * .14); x.globalAlpha = .3 + r() * .45; x.lineWidth = 1.5 + r() * 3.5;
+        x.beginPath(); x.moveTo(x0, -10); x.bezierCurveTo(x0 + (r() - .5) * 34, 80, x0 + (r() - .5) * 34, 170, x0 + (r() - .5) * 24, 266); x.stroke();
+      }
+      x.globalAlpha = 1;
+    }), 3, 1);
+  }
+  function arrondi(ch, x, y, w, h, r) { ch.moveTo(x + r, y); ch.lineTo(x + w - r, y); ch.quadraticCurveTo(x + w, y, x + w, y + r); ch.lineTo(x + w, y + h - r); ch.quadraticCurveTo(x + w, y + h, x + w - r, y + h); ch.lineTo(x + r, y + h); ch.quadraticCurveTo(x, y + h, x, y + h - r); ch.lineTo(x, y + r); ch.quadraticCurveTo(x, y, x + r, y); }
+  function teteCarica(pp, p, tete, peau) {
+    const { r, p: ex, sc, k } = TETE_CAR, c = p.carica, f = p.genre === "f";
+    tete.scale.setScalar(k);
+    // point de la face à (x, y) vu de devant (la face est presque plate)
+    const fa = (x, y, kk = 1) => { const q = surSuper(v3(x, y, r * sc[2]).normalize(), r, ex, sc); return { P: q.P.multiplyScalar(kk), n: q.n, q: new T.Quaternion().setFromUnitVectors(v3(0, 0, 1), q.n) }; };
+    const pose = (o, s) => { o.position.copy(s.P); o.quaternion.copy(s.q); tete.add(o); return o; };
+    const encre = ST.encre || "#1c1416", mTrait = mat(encre), mPli = mat(shade(p.peau, -.3));
+    const mCh = mat("#ffffff", { map: texCheveux(p.cheveux, hash(c.nom || "x")), side: T.DoubleSide }), mChU = mat(p.cheveux);
+    mesh(coque(r, ex, sc, () => PI, { ws: 64, hs: 40 }), peau, tete, 0, 0, 0, { contour: true });
+    const ey = c.yeuxY ?? .02, ecart = c.ecart ?? .09, eo = c.oeil ?? 1;
+    // yeux : petit iris sombre et brillant, paupière lourde (l'air « malin » des caricatures)
+    const yeux = [], blanc = mat("#fbf8f2"), iris = mat(c.iris || "#2a1a14"), reflet = new T.MeshBasicMaterial({ color: "#ffffff" }), mPaup = mat(shade(p.peau, -.04));
+    for (const s of [-1, 1]) {
+      const o = pose(new T.Group(), fa(s * ecart, ey, .985));
+      const e = new T.Group(); e.scale.set(.046 * eo, .05 * eo, .03); o.add(e);
+      mesh(new T.SphereGeometry(1, 24, 16), blanc, e, 0, 0, 0, { ombre: false });
+      const regard = new T.Group(); e.add(regard);
+      mesh(new T.SphereGeometry(.64, 18, 12), iris, regard, 0, 0, .76, { ombre: false }).scale.z = .45;
+      mesh(new T.SphereGeometry(.19, 10, 8), reflet, regard, -.2, .24, 1.04, { ombre: false });
+      const paup = new T.Group(); e.add(paup);
+      const pm = mesh(new T.SphereGeometry(1.1, 24, 12, 0, 2 * PI, 0, PI / 2), mPaup, paup, 0, 0, 0, { ombre: false }); pm.material.side = T.DoubleSide;
+      const tr = mesh(new T.TorusGeometry(1.1, .13, 6, 24, PI), mTrait, paup, 0, 0, 0, { ombre: false }); tr.rotation.x = PI / 2; tr.rotation.z = PI;
+      if (f) for (const kk of [0, 1]) { const cc = capsule(.07, .38, mTrait, paup, { contour: false, ombre: false }); cc.position.set(s * (.85 + kk * .15), 0, .55 - kk * .3); cc.rotation.set(0, 0, s * (2.2 + kk * .35)); }
+      if (c.age) { const pc = mesh(new T.TorusGeometry(1.05, .07, 5, 20, PI * .62), mPli, e, 0, -.18, .35, { ombre: false }); pc.rotation.z = PI * 1.19; }
+      const ferme = new T.Group(); o.add(ferme); ferme.visible = false;
+      mesh(new T.TorusGeometry(.042, .0075, 8, 24, PI * .8), mTrait, ferme, 0, .008, .012, { ombre: false }).rotation.z = PI * 1.1;
+      yeux.push({ o, e, regard, paup, ferme, s });
+    }
+    // gros sourcils
+    const sourcils = [], mS = mat(c.sourcils || shade(p.cheveux, -.3));
+    for (const s of [-1, 1]) {
+      const g2 = pose(new T.Group(), fa(s * (ecart + .006), ey + .072, 1.004));
+      const cc = capsule(.02 * (c.sourcilsK || 1), .085, mS, g2, { contour: true, ombre: false }); cc.geometry.translate(0, .0425, 0); cc.rotation.z = PI / 2;
+      sourcils.push({ g: g2, c: cc, s, base: g2.position.clone() });
+    }
+    // nez de caricature : arête + gros bout + ailes
+    const mNez = mat(shade(p.peau, -.035)), nz = c.nez ?? 1;
+    const arete = pose(new T.Group(), fa(0, ey - .005, 1.0));
+    const ar = capsule(.02 * nz, .06 * nz, mNez, arete, { contour: true }); ar.rotation.x = -.42;
+    const bout = pose(new T.Group(), fa(0, ey - .085 * nz, 1.0));
+    boule(.043 * nz, mNez, bout, 0, 0, .03 * nz, { seg: 20, contour: true }).scale.set(1, .86, .9);
+    for (const s of [-1, 1]) boule(.024 * nz, mNez, bout, s * .036 * nz, -.012 * nz, .008, { seg: 14, contour: true });
+    // plis (de la joue à la bouche), rides du front, cernes : c'est ce qui donne le côté « caricature »
+    const A = PI * .42;
+    for (const s of [-1, 1]) { const g3 = pose(new T.Group(), fa(s * .085, ey - .15, 1.004)); const pl = mesh(new T.TorusGeometry(.06, .0036, 5, 16, A), mPli, g3, -s * .06, 0, 0, { ombre: false }); pl.rotation.z = s > 0 ? -A / 2 : PI - A / 2; }
+    if ((c.age || 0) > 1) for (let i = 0; i < 2; i++) { const g4 = pose(new T.Group(), fa(0, ey + .13 + i * .03, 1.004)); mesh(new T.TorusGeometry(.3, .0034, 5, 24, .34), mPli, g4, 0, -.3, 0, { ombre: false }).rotation.z = PI / 2 - .17; }
+    if (c.joues) for (const s of [-1, 1]) { const j = mesh(new T.SphereGeometry(.05, 12, 8), new T.MeshBasicMaterial({ color: c.joues, transparent: true, opacity: .32 }), tete, 0, 0, 0, { ombre: false }); pose(j, fa(s * .14, ey - .09, 1.002)); j.scale.set(1, .6, .2); }
+    // oreilles en « C »
+    for (const s of [-1, 1]) {
+      const q = surSuper(v3(s, -.06, -.1).normalize(), r, ex, sc);
+      const or = boule(.078, peau, tete, q.P.x * .97, q.P.y, q.P.z, { seg: 18, contour: true }); or.scale.set(.34, 1, .7); or.rotation.y = s * -.3;
+      const cc = mesh(new T.TorusGeometry(.04, .0075, 5, 16, PI * 1.15), mPli, tete, q.P.x * .97 + s * .029, q.P.y + .004, q.P.z + .008, { ombre: false }); cc.rotation.set(0, s * (PI / 2 - .3), s > 0 ? PI * .3 : PI * -.45);
+      if (c.boucles) { pp.boucles = pp.boucles || []; const g5 = new T.Group(); g5.position.set(q.P.x * 1.02, q.P.y - .07, q.P.z + .01); tete.add(g5); boule(.019, mat(c.boucles, { rough: .2 }), g5, 0, -.012, 0, { seg: 12, contour: true }); pp.boucles.push(g5); }
+    }
+    // bouche : sourire en coin, grand sourire, « O », trait
+    const b = pose(new T.Group(), fa(0, ey - .195, 1.0)), mLevre = mat(c.levres || shade(p.peau, -.55)), ep = c.levres ? .012 : .0085;
+    const coin = new T.Group(); b.add(coin);
+    mesh(new T.TorusGeometry(.05, ep, 8, 24, PI * .62), mLevre, coin, .012, .024, 0, { ombre: false }).rotation.z = PI * 1.22;
+    const grand = new T.Group(); b.add(grand);
+    mesh(new T.SphereGeometry(1, 24, 12, 0, 2 * PI, PI / 2, PI / 2), mat("#3a1420"), grand, 0, 0, 0, { ombre: false }).scale.set(.072, .052, .022);
+    mesh(new T.SphereGeometry(1, 16, 8), mat("#ffffff"), grand, 0, -.008, .006, { ombre: false }).scale.set(.058, .012, .02);
+    mesh(new T.SphereGeometry(1, 16, 8), mat("#e8607a"), grand, 0, -.035, .008, { ombre: false }).scale.set(.034, .012, .012);
+    if (c.levres) { const lv = mesh(new T.TorusGeometry(.07, .008, 6, 24, PI), mLevre, grand, 0, .002, .004, { ombre: false }); lv.rotation.z = PI; lv.scale.y = .74; }
+    const rond = mesh(new T.SphereGeometry(1, 18, 12), mat("#3a1420"), b, 0, -.01, 0, { ombre: false }); rond.scale.set(.03, .038, .016);
+    const plat = capsule(.0075, .055, mLevre, b, { contour: false, ombre: false }); plat.rotation.z = PI / 2; plat.position.set(.027, 0, .004);
+    pp.visage = { sig: true, yeux, sourcils, coin, grand, rond, plat, bouche: b };
+    if (c.moustache) for (const s of [-1, 1]) { const m2 = boule(.052, mCh, b, s * .04, .05, .016, { seg: 18, contour: true }); m2.scale.set(1.4, .6, .6); m2.rotation.z = s * -.38; }
+    // cheveux
+    const cache = p.acc.bonnet || p.acc.casquette || p.acc.bob, H = r * sc[1];
+    const nappe = (bord, o = {}) => mesh(coque(r, ex, sc, bord, { ws: 96, hs: 30, th0: cache ? (ph => Math.min(bord(ph) - .05, .42 * PI)) : 0, ...o }), mCh, tete, 0, 0, 0, { contour: true });
+    // un volume dont les mèches vont de l'avant vers l'arrière (pôles de la sphère sur z)
+    const volume = (rad, x, y, z, lx, ly, lz, tilt = 0) => { const v = boule(rad, mChU, tete, x, y, z, { seg: 32, contour: true }); v.scale.set(lx, lz, ly); v.rotation.x = PI / 2 + tilt; return v; };
+    if (c.coiffure === "arriere") {            // poivre et sel, plaqué en arrière avec du volume devant
+      nappe(ph => { const a = Math.abs(ph); return lerp(.25 * PI, lerp(.46 * PI, .64 * PI, lisse(1.9, 2.7, a)), lisse(.55, 1.35, a)); }, { evase: th => 1.05 + .05 * (1 - lisse(0, .3 * PI, th)) });
+      if (!cache) { volume(r * .8, 0, H * .86, -.03, 1.1, .5, 1.3, -.08); volume(r * .46, .02, H * .9, r * .5, 1.55, .72, .95, -.45); }
+    } else if (c.coiffure === "brushing") {    // brushing gonflé, frange sur le côté
+      const bord = ph => { const a = Math.abs(ph); return lerp(.3 * PI + .07 * PI * lisse(-.7, .6, ph), lerp(.6 * PI, .67 * PI, lisse(1.8, 2.6, a)), lisse(.5, 1.0, a)); };
+      nappe(bord, { evase: (th, ph) => 1.1 + .32 * lisse(.3 * PI, .64 * PI, th) * lisse(.45, 1.1, Math.abs(ph)) + .1 * (1 - lisse(0, .32 * PI, th)) });
+      if (!cache) {
+        volume(r * .98, 0, H * .9, -.05, 1.32, .7, 1.3, -.05);
+        volume(r * .55, -.09, H * .8, r * .6, 1.75, .7, .85, -.35);
+        for (const s of [-1, 1]) volume(r * .5, s * r * 1.12, -H * .1, -r * .1, .7, 1.1, 1.3, 0);   // les côtés qui gonflent
+      }
+    } else if (c.coiffure === "couronne") {    // chauve sur le dessus, couronne autour
+      nappe(ph => .57 * PI + .02 * PI * Math.sin(ph * 11), { ph0: .95, ph1: 2 * PI - .95, th0: ph => lerp(.4 * PI, .44 * PI, lisse(2.2, PI, Math.abs(ph - PI) < PI ? PI - Math.abs(ph - PI) : 0)), evase: (th) => 1.04 + .05 * lisse(.42 * PI, .55 * PI, th) });
+      const l = mesh(new T.SphereGeometry(.06, 12, 8), new T.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: .32 }), tete, 0, 0, 0, { ombre: false }); pose(l, fa(-.07, H * .92, 1.0)); l.scale.set(1.3, .5, .2); l.position.y = H * .97;
+    } else if (c.coiffure === "chignon") {     // cheveux blancs ondulés et chignon
+      nappe(ph => { const a = Math.abs(ph); return lerp(.29 * PI, lerp(.5 * PI, .6 * PI, lisse(1.8, 2.6, a)), lisse(.5, 1.1, a)); }, { evase: (th, ph) => 1.08 + .025 * Math.sin(ph * 9) * Math.sin(th * 8) + .05 * (1 - lisse(0, .3 * PI, th)) });
+      if (!cache) { const cg = boule(r * .44, mChU, tete, 0, H * 1.0, -r * .42, { seg: 28, contour: true }); cg.scale.set(1.05, .85, 1); volume(r * .7, 0, H * .84, .02, 1.15, .42, 1.15, -.1); }
+    }
+    // lunettes (rectangulaires épaisses ou rondes fines)
+    if (c.lunettes && !p.acc.lunettes) {
+      const L = c.lunettes, mL = mat(L.col || "#15121a", { rough: .3 }), rond = L.forme === "rondes", w = rond ? .13 : .148, h = rond ? .13 : .1, epai = rond ? .009 : .017;
+      const pts = [];
+      for (const y of yeux) {
+        const sh = new T.Shape(), tr = new T.Path();
+        if (rond) { sh.absarc(0, 0, w / 2, 0, 2 * PI, false); tr.absarc(0, 0, w / 2 - epai, 0, 2 * PI, true); }
+        else { arrondi(sh, -w / 2, -h / 2, w, h, .018); arrondi(tr, -w / 2 + epai, -h / 2 + epai, w - 2 * epai, h - 2 * epai, .008); }
+        sh.holes.push(tr);
+        const geo = new T.ExtrudeGeometry(sh, { depth: .014, bevelEnabled: false, curveSegments: 10 }); geo.translate(0, 0, -.007);
+        mesh(geo, mL, y.o, y.s * .004, -.004, .05, { contour: true, ombre: false });
+        pts.push(y.o.position.clone().add(v3(-y.s * w / 2, .01, .05).applyQuaternion(y.o.quaternion)));
+        const debut = y.o.position.clone().add(v3(y.s * w / 2, .01, .045).applyQuaternion(y.o.quaternion));
+        const q = surSuper(v3(y.s, .04, -.05).normalize(), r, ex, sc).P.multiplyScalar(1.02), long = debut.distanceTo(q), bras = new T.Group(); tete.add(bras);
+        boite(.012, .014, long, mL, bras, 0, 0, 0, { ombre: false }); bras.position.copy(debut.clone().lerp(q, .5)); bras.lookAt(tete.localToWorld(q.clone()));
+      }
+      mesh(new T.TubeGeometry(new T.CatmullRomCurve3([pts[0], pts[0].clone().lerp(pts[1], .5).add(v3(0, .012, .01)), pts[1]]), 8, .008, 6), mL, tete, 0, 0, 0, { ombre: false });
+    }
   }
 
   /* ------------------------------------------------------------ poses */
@@ -1090,7 +1230,7 @@ const M3D = (() => {
   /* ============================================================ préparation */
   let ENV = null;
   function prepareRendu() {
-    POP = !!ST.pop; TOON = !!ST.toon || POP;
+    BLOC = !!ST.bloc; POP = !!ST.pop || BLOC; TOON = !!ST.toon || POP;   // bloc : caricatures, ombrage doux et gros contours
     if (!R) {
       const o = window.M3D_OPTS || {}, k = o.echelle || 1;
       const c = document.createElement("canvas"); c.width = Math.round(W * k); c.height = Math.round(H * k);
@@ -1101,10 +1241,11 @@ const M3D = (() => {
       UPOP.uCell.value = 13 * k;
     }
     R.toneMapping = TOON ? T.NoToneMapping : T.NeutralToneMapping;
-    GRAD = new T.DataTexture(new Uint8Array(POP ? [150, 150, 150, 255, 205, 205, 205, 255, 255, 255, 255, 255] : [120, 120, 120, 255, 190, 190, 190, 255, 255, 255, 255, 255]), 3, 1, T.RGBAFormat);
-    GRAD.minFilter = GRAD.magFilter = T.NearestFilter; GRAD.needsUpdate = true;
+    const pal = BLOC ? [118, 150, 196, 236, 255] : POP ? [150, 205, 255] : [120, 190, 255];
+    GRAD = new T.DataTexture(new Uint8Array(pal.flatMap(v => [v, v, v, 255])), pal.length, 1, T.RGBAFormat);
+    GRAD.minFilter = GRAD.magFilter = BLOC ? T.LinearFilter : T.NearestFilter; GRAD.needsUpdate = true;
     contourMat = new T.ShaderMaterial({
-      uniforms: { e: { value: POP ? .0026 : .0021 }, c: { value: new T.Color(ST.encre || "#17151c") } }, side: T.BackSide,
+      uniforms: { e: { value: BLOC ? .0036 : POP ? .0026 : .0021 }, c: { value: new T.Color(ST.encre || "#17151c") } }, side: T.BackSide,
       vertexShader: "uniform float e; void main(){ vec4 p = modelViewMatrix * vec4(position, 1.); vec3 n = normalize(normalMatrix * normal); p.xyz += n * e * max(-p.z, .3); gl_Position = projectionMatrix * p; }",
       fragmentShader: "uniform vec3 c; void main(){ gl_FragColor = vec4(c, 1.); \n#include <colorspace_fragment>\n }",
     });
