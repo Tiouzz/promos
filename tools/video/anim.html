@@ -1193,10 +1193,21 @@ window.setup = async function (d) {
     if (typeof THREE === "undefined") { await charge("lib/three.min.js"); await charge("monde3d.js"); }
     if (typeof COMPIL === "undefined") await charge("compil.js");
     const imgs = await Promise.all(d.promos.map(p => decode(p.image)));
+    // personnalités fournies en images (facultatif) : elles remplacent le duo, animées en marionnettes
+    let mario = null;
+    if (d.casting && d.casting.length) {
+      if (typeof MARIO === "undefined") await charge("marionnette.js");
+      mario = [];
+      for (const c of d.casting) {
+        const im = {};
+        for (const k of ["base", "bouche", "yeux", "surpris", "planche"]) if (c.images && c.images[k]) im[k] = await decode(c.images[k]);
+        mario.push({ nom: c.nom || "", genre: c.genre || "h", voix: c.voix, taille: c.taille, repliques: (c.repliques || []).map(x => String(x).toUpperCase()), pup: MARIO.prepare({ nom: c.nom, ...im }) });
+      }
+    }
     appliqueStyle("pop"); M3D.kit.prepareRendu();
-    const info = COMPIL.preparer(d, imgs);
+    const info = COMPIL.preparer(d, imgs, mario);
     COMPIL_ON = true; DUREE = info.duree;
-    return { images: Math.round(DUREE * FPS), fps: FPS, analyse: { ...info, style: ST.nom } };
+    return { images: Math.round(DUREE * FPS), fps: FPS, analyse: { ...info, style: mario ? "Marionnettes" : ST.nom, casting: mario ? mario.map(m => m.nom) : null } };
   }
   const trois = (STYLES[d.style] || {}).trois;
   if (trois && typeof THREE === "undefined") { await charge("lib/three.min.js"); await charge("monde3d.js"); }

@@ -4,12 +4,14 @@
 Usage : python3 tools/videos.py --racine docs --sortie <dossier> [--nombre 5] [--ids lk-1,dl-2] [--jour AAAA-MM-JJ]
                                  [--style 3d|3d-toon|flat|cartoon|croquis|pixel] [--decor rue|nuit|parc|neige|plage|defile|studio|toits]
                                  [--variante lancer|montrer] [--son les2|musique|bruitages|aucun] [--paralleles 3]
-                                 [--format une|compil]
+                                 [--format une|compil] [--casting auto|aucun|nom1,nom2]
 
 --format une (par défaut) : une courte vidéo (12 s) par promo.
 --format compil : UNE vidéo d'au moins 1 minute avec les --nombre promos du jour (5 par défaut, choisies variées),
 présentées par le duo signature (elle et lui) en compte à rebours, de la n°5 à la n°1 (la plus grosse remise).
 Ses images sont découpées en morceaux fabriqués en même temps (--paralleles), puis recollées sans réencodage.
+--casting (compil) : des personnalités fournies en images (dossier casting/, voir casting/LISEZMOI.md) présentent
+les promos à la place du duo, animées en marionnettes. auto : celles de la semaine ; aucun : le duo.
 
 L'animation est dessinée par tools/video/anim.html (canvas 2D, et Three.js pour les styles 3D) dans un
 Chromium piloté par Playwright, image par image, puis encodée par ffmpeg. La bande son (bruitages, et
@@ -31,6 +33,8 @@ import urllib.request
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 ANIM = os.path.join(ICI, "video", "anim.html")
+CASTING = os.path.join(os.path.dirname(ICI), "casting")
+IMAGES_PERSO = ("base", "bouche", "yeux", "surpris", "planche")
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 
 
@@ -183,8 +187,57 @@ def choisir_compil(promos, nombre, ids):
     return pris + [p for p in candidates if p not in pris][:nombre - len(pris)]
 
 
+def fichier_data_url(chemin):
+    typ = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}[os.path.splitext(chemin)[1].lower()]
+    with open(chemin, "rb") as f:
+        return f"data:{typ};base64,{base64.b64encode(f.read()).decode()}"
+
+
+def personnalite(nom):
+    """Une personnalité du dossier casting/ : ses images (base obligatoire, ou une planche 2x2) et sa fiche."""
+    d = os.path.join(CASTING, nom)
+    images = {}
+    for k in IMAGES_PERSO:
+        for ext in (".png", ".jpg", ".jpeg", ".webp"):
+            if os.path.exists(os.path.join(d, k + ext)):
+                images[k] = fichier_data_url(os.path.join(d, k + ext))
+                break
+    if "base" not in images and "planche" not in images:
+        return None
+    fiche = {}
+    if os.path.exists(os.path.join(d, "fiche.json")):
+        fiche = json.load(open(os.path.join(d, "fiche.json"), encoding="utf-8"))
+    return {"nom": fiche.get("nom") or nom.replace("-", " ").title(), "genre": fiche.get("genre", "h"),
+            "voix": fiche.get("voix"), "taille": fiche.get("taille"), "repliques": fiche.get("repliques", []), "images": images}
+
+
+def casting_du_jour(jour, choix):
+    """Les personnalités qui présentent la compil : celles de la semaine (casting/semaines.json), sinon chacune à son
+    tour (deux par semaine). Les dossiers qui commencent par « _ » (tests) ne passent que si on les demande."""
+    if choix == "aucun" or not os.path.isdir(CASTING):
+        return []
+    import datetime
+    if choix != "auto":
+        noms = [n.strip() for n in choix.split(",") if n.strip()]
+    else:
+        tous = sorted(n for n in os.listdir(CASTING) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(CASTING, n)))
+        an, semaine, _ = datetime.date.fromisoformat(jour).isocalendar()
+        prevu = {}
+        if os.path.exists(os.path.join(CASTING, "semaines.json")):
+            prevu = json.load(open(os.path.join(CASTING, "semaines.json"), encoding="utf-8"))
+        noms = prevu.get(f"{an}-W{semaine:02d}") or (tous if len(tous) <= 2 else [tous[(semaine * 2 + i) % len(tous)] for i in (0, 1)])
+    out = []
+    for n in noms[:2]:
+        p = personnalite(n)
+        if p:
+            out.append(p)
+        else:
+            warn(f"casting : « {n} » introuvable ou sans image de base")
+    return out
+
+
 def donnees_compil(promos, o):
-    return {"format": "compil", "jour": o["jour"], "promos": [{
+    return {"format": "compil", "jour": o["jour"], "casting": o.get("casting") or [], "promos": [{
         "titre": p["titre"], "marque": p.get("marque") or "", "prix": p["prix"],
         "ancien_prix": p.get("ancien_prix"), "remise_pct": p.get("remise_pct"), "code": p.get("code") or "",
         "image": image_data_url(o["racine"], o["jour"], o["grille"], p)} for p in promos]}
@@ -266,7 +319,8 @@ def rendre_compil(promos, o, paralleles):
     import shutil
     shutil.rmtree(travail, ignore_errors=True)
     a = info["analyse"]
-    print(f"{nom} ({a['n']} promos, {a['duree']:.1f} s, décors {', '.join(a['decors'])}) en {time.time() - debut:.0f} s",
+    avec = f", avec {' et '.join(a['casting'])}" if a.get("casting") else ""
+    print(f"{nom} ({a['n']} promos, {a['duree']:.1f} s, décors {', '.join(a['decors'])}{avec}) en {time.time() - debut:.0f} s",
           file=sys.stderr)
     return {"ids": [p["id"] for p in promos], "fichier": nom, "fichiers": fichiers, "analyse": a, "format": "compil"}
 
@@ -288,6 +342,8 @@ def main():
                     help="vidéos (ou morceaux de la compil) fabriqués en même temps (le rendu 3D n'utilise qu'un cœur chacun)")
     ap.add_argument("--format", default="une", choices=["une", "compil"],
                     help="une : une vidéo par promo ; compil : une vidéo d'au moins 1 min avec plusieurs promos")
+    ap.add_argument("--casting", default="auto",
+                    help="compil : auto (les personnalités de la semaine, sinon le duo), aucun (le duo), ou nom1,nom2 (dossiers de casting/)")
     a = ap.parse_args()
 
     racine = os.path.abspath(a.racine)
@@ -300,6 +356,7 @@ def main():
     options = {"racine": racine, "jour": jour, "grille": donnees.get("grille", {"colonnes": 6}), "sortie": sortie,
                "style": a.style, "variante": a.variante, "decor": a.decor, "son": a.son, "qualite": a.qualite}
     if a.format == "compil":
+        options["casting"] = casting_du_jour(jour, a.casting)
         r = rendre_compil(promos, options, a.paralleles) if promos else None
         faites = [r] if r else []
         with open(os.path.join(sortie, "videos.json"), "w", encoding="utf-8") as f:

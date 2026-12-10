@@ -11,6 +11,9 @@ const COMPIL = (() => {
   // temps forts d'une promo (en secondes, pour une promo de 10,6 s)
   const B0 = { reac: 2.4, gp: 3.7, quest: 5.0, act: 6.1, prix: 7.05, lien: 9.65 };
   let SEG = SEG0, B = B0, N = 0, PS = [], DUREE_C = 0, CUES_C = [], scene = null, R = null, INFO = null;
+  // marionnettes : des personnalités fournies en images (MARIO, marionnette.js) à la place du duo 3D
+  let MARIO_ON = false, CAST = null;
+  const XM = 1.3, HW = 1.8;                         // écart et hauteur (m) des marionnettes dans le décor
 
   /* ------------------------------------------------------------ le duo */
   const DUO = {
@@ -22,6 +25,7 @@ const COMPIL = (() => {
             chaussures: { sous: "sneaker", col: "#f7f5f0", semelle: "#ffffff", detail: "#3f5cff" } },
   };
   const autre = q => (q === "elle" ? "lui" : "elle");
+  const voix = q => MARIO_ON ? (CAST[q] ? CAST[q].voix : 1) : DUO[q].voix;
   function tenue(qui) {
     const b = DUO[qui];
     return { ...b, coiffure: "", veste: null, robe: null, acc: {}, haut: { ...b.haut }, bas: { ...b.bas }, chaussures: { ...b.chaussures } };
@@ -52,6 +56,7 @@ const COMPIL = (() => {
   const T_REP = ["DEVINE…", "ACCROCHE-TOI…", "TIENS-TOI BIEN…", "TU VAS PAS ME CROIRE…", "PRESQUE RIEN…", "PRIX CASSÉ…"];
   const T_LIEN = ["À MOI !", "BOUGE, C'EST MON TOUR !", "ATTENDS, J'AI MIEUX !", "REGARDE ÇA…", "ET ÇA, ALORS ?"];
   const GESTES = [["applaudit", "applaudit"], ["surpris", "surpris"], ["pointe", "hanche"]];
+  const T_REAC_M = ["OH LA LA…", "LA CLASSE !", "QUEL STYLE !", "MOI AUSSI J'EN VEUX !", "TROP STYLÉ !", "JE VEUX LE MÊME !"];
   const T_ENCORE = ["ET C'EST PAS FINI !", "ATTENDS LA SUITE…", "J'EN AI UNE AUTRE !"];
   const ACCROCHES = [
     m => [[`${m.n}`, "PROMOS"], ["DE", "FOU", "!"]],
@@ -60,12 +65,19 @@ const COMPIL = (() => {
     m => [["LES", `${m.n}`, "MEILLEURES"], ["PROMOS", "DU", "JOUR"]],
   ];
   const choix = (r, l) => l[Math.floor(r() * l.length)];
+  const repliques = q => (MARIO_ON && CAST[q] && CAST[q].repliques) || [];
   // tirage sans répétition dans une même vidéo (une phrase ne revient pas tant qu'il en reste d'autres)
   const tirage = r => { const vus = new Set(); return l => { const libres = l.filter(x => !vus.has(x)); const x = choix(r, libres.length ? libres : l); vus.add(x); return x; }; };
 
   /* ------------------------------------------------------------ préparation */
-  function preparer(d, imgs) {
+  function preparer(d, imgs, mario) {
     R = rng(hash((d.jour || "") + "compil"));
+    MARIO_ON = !!(mario && mario.length);
+    if (MARIO_ON) {                                // la femme (s'il y en a une) prend la place « elle », l'autre la place « lui »
+      const a = mario.find(m => m.genre === "f") || mario[0], b = mario.find(m => m !== a) || null;
+      const v = m => m.voix || (m.genre === "f" ? 1.5 : 1);
+      CAST = { elle: { ...a, voix: v(a), phase: 0 }, lui: b ? { ...b, voix: v(b), phase: 1.7 } : null };
+    } else CAST = null;
     // chaque promo : analyse (type, couleur…) avec le même code que les vidéos simples
     let liste = d.promos.map((x, i) => { prepare({ ...x, jour: d.jour, style: d.style }, imgs[i]); return { ...P, ordre: i }; });
     // compte à rebours : la plus grosse remise en dernier (n°1)
@@ -79,7 +91,8 @@ const COMPIL = (() => {
     let dernier = R() < .5 ? "lui" : "elle", total = 0;
     const tire = tirage(R);
     PS = liste.map((S0, k) => {
-      const gnr = S0.a.genres, qui = gnr[0] === "f" && gnr[1] === "f" ? "elle" : gnr[0] === "h" && gnr[1] === "h" ? "lui" : autre(dernier);
+      const gnr = S0.a.genres, qui = MARIO_ON ? (CAST.lui ? autre(dernier) : "elle")
+        : gnr[0] === "f" && gnr[1] === "f" ? "elle" : gnr[0] === "h" && gnr[1] === "h" ? "lui" : autre(dernier);
       dernier = qui;
       const eco = S0.d.ancien_prix && S0.d.prix ? S0.d.ancien_prix - S0.d.prix : S0.remise && S0.d.prix ? S0.d.prix * S0.remise / (100 - S0.remise) : 0;
       total += eco;
@@ -89,14 +102,16 @@ const COMPIL = (() => {
         graine: hash((S0.d.titre || "") + k),
         mouv: ["tour", "defile", "saut"][(k + hash(d.jour || "")) % 3],
         variante: k % 2 ? "montrer" : "lancer",
-        reac: tire(T_REAC[qui]), reacGeste: tire(GESTES),
+        // la réaction vient du partenaire (seul : de la personnalité elle-même), une fois sur deux avec ses répliques
+        reac: MARIO_ON ? (k % 2 && repliques(CAST.lui ? autre(qui) : qui).length ? tire(repliques(CAST.lui ? autre(qui) : qui)) : tire(T_REAC_M)) : tire(T_REAC[qui]), reacGeste: tire(GESTES),
         quest: tire(T_QUEST), rep: tire(T_REP),
         fond: ["#ff2d6f", "#7b3cff", "#ff7a1a", "#00a6a6", "#e0245e", "#3f5cff"][k % 6],
       };
     });
     PS.forEach((S0, k) => {
       const suivant = PS[k + 1];
-      S0.lien = !suivant ? "À DEMAIN !" : k === N - 2 ? "ET MAINTENANT… LA N°1 !" : suivant.qui === S0.qui ? tire(T_ENCORE) : tire(T_LIEN);
+      S0.lien = !suivant ? "À DEMAIN !" : k === N - 2 ? "ET MAINTENANT… LA N°1 !"
+        : MARIO_ON && k % 2 === 0 && repliques(suivant.qui).length ? tire(repliques(suivant.qui)) : suivant.qui === S0.qui ? tire(T_ENCORE) : tire(T_LIEN);
       S0.parleLien = !suivant ? S0.qui : suivant.qui;
     });
     const top = PS[N - 1];
@@ -170,7 +185,7 @@ const COMPIL = (() => {
   function bulle(txt, pp, debut, fin, t, cote = 1, ymin = 230) {
     const p = prog(t, debut, debut + .16), q = prog(t, fin - .1, fin);
     if (p <= 0 || q >= 1) return;
-    const e = teteEcran(pp), s = eBack(p) * (1 - eIn(q));
+    const e = !pp ? { x: W + 80, y: 760 } : pp.racine ? teteEcran(pp) : pp, s = eBack(p) * (1 - eIn(q));
     police(62, "Bangers"); const lignes = coupe(txt, 560, 2), lh = 70;
     const w = Math.max(...lignes.map(l => g.measureText(l).width)) + 76, h = lignes.length * lh + 46;
     const bx = clamp(e.x + cote * 150, w / 2 + 40, W - w / 2 - 40), by = clamp(e.y - 200, h / 2 + ymin, H - 300);
@@ -236,8 +251,12 @@ const COMPIL = (() => {
 
   /* ------------------------------------------------------------ accroche */
   function accroche(t) {
+    const [sx, sy] = secousse(t, .12, 26);
+    let E;
+    if (MARIO_ON) E = accrocheMario(t, sx, sy);
+    else {
     monteDuo(); cache3d();
-    const [E, L] = K.persos(), [sx, sy] = secousse(t, .12, 26);
+    const [E0, L] = K.persos(); E = E0;
     place(E, 0, 0, .3, .05 * Math.abs(Math.sin(t * 7)) * (1 - prog(t, 1.0, 1.4))); place(L, XD, 0, -.3, .05 * Math.abs(Math.sin(t * 7 + 1)) * (1 - prog(t, 1.0, 1.4)));
     if (t < 1.2) { K.poseFace(E, t, { bras: "hourra", bras2: "hourra" }); K.poseFace(L, t, { bras: "hourra", bras2: "hourra" }); K.expression(E, "wow", t); K.expression(L, "wow", t); }
     else if (t < 2.3) { K.poseFace(E, t, { bras: "applaudit", bras2: "applaudit" }); K.poseFace(L, t, { bras: "poing", bras2: "repos" }); K.expression(E, "joie", t); K.expression(L, "joie", t); }
@@ -246,6 +265,7 @@ const COMPIL = (() => {
     K.focus(v3(XD / 2, 0, 0));
     K.vue(v3(XD / 2, y0() + 1.15, 0), lerp(2.45, 2.85, z), 1560, v3(lerp(.25, .05, z), .1, 1), 32, sx, sy);
     K.rendre(t);
+    }
     // le titre, mot à mot
     const lignes = INFO.lignes; let k = 0;
     lignes.forEach((mots, li) => {
@@ -283,6 +303,7 @@ const COMPIL = (() => {
     const S0 = PS[k];
     P = S0;
     if (u >= B.prix && u < B.lien) return prixSeg(S0, u - B.prix, t);
+    if (MARIO_ON) return segmentMario(k, u, t);
     monteSegment(k); cache3d();
     const [Wp, Pa] = K.persos();
     place(Wp, 0, 0, 0); place(Pa, XP, -.15, -.4);
@@ -396,6 +417,7 @@ const COMPIL = (() => {
 
   /* ------------------------------------------------------------ fin */
   function fin(lt, t) {
+    if (MARIO_ON) finMario(lt, t); else {
     monteDuo(); cache3d();
     const [E, L] = K.persos();
     place(E, 0, 0, .25, .05 * Math.abs(Math.sin(lt * 6))); place(L, XD, 0, -.25, .05 * Math.abs(Math.sin(lt * 6 + 1.2)));
@@ -405,6 +427,7 @@ const COMPIL = (() => {
     K.focus(v3(XD / 2, 0, 0));
     K.vue(v3(XD / 2, y0() + 1.0, 0), lerp(3.0, 2.75, u), 1580, v3(lerp(-.25, -.08, u), .1, 1), 32);
     K.rendre(t);
+    }
     const p1 = eBack(prog(lt, .25, .6));
     g.save(); g.translate(540, 360); g.scale(p1, p1); texte("ABONNE-TOI", 0, 0, 175, "#fff", { contour: 22, encre: ST.encre, fam: "Bangers" }); g.restore();
     g.save(); g.globalAlpha = prog(lt, .45, .75); texte("DES PROMOS MODE CHAQUE JOUR", 540, 500, 70, ST.jaune, { contour: 14, encre: ST.encre, fam: "Bangers" }); g.restore();
@@ -416,7 +439,138 @@ const COMPIL = (() => {
       rrF(-w / 2, -52, w, 104, 52, ST.encre); texte(txt, 0, 0, 64, ST.jaune, { fam: "Bangers", exact: true }); g.restore();
     }
     g.save(); g.globalAlpha = prog(lt, 1.3, 1.6); texte("TOUS LES LIENS EN BIO", 540, 770, 54, "#fff", { contour: 12, encre: ST.encre, fam: "Bangers" }); g.restore();
-    if (P && P.jour) { g.save(); g.globalAlpha = .8; police(28, "Inter", 600); g.fillStyle = ST.encre; g.textAlign = "center"; g.fillText(`Prix relevés le ${P.jour}. Ils peuvent changer à tout moment.`, 540, 850); g.restore(); }
+    if (P && P.jour) {                             // la mention des prix, sur un fond clair pour rester lisible sur le décor
+      const txt = `Prix relevés le ${P.jour}. Ils peuvent changer à tout moment.`;
+      g.save(); police(28, "Inter", 600); const lw = g.measureText(txt).width + 40;
+      g.globalAlpha = .82; g.fillStyle = "#fff"; g.beginPath(); g.roundRect(540 - lw / 2, 850 - 27, lw, 46, 23); g.fill();
+      g.globalAlpha = .9; g.fillStyle = ST.encre; g.textAlign = "center"; g.textBaseline = "alphabetic"; g.fillText(txt, 540, 850 + 6); g.restore();
+    }
+  }
+
+  /* ------------------------------------------------------------ marionnettes (personnalités en images) */
+  function fondDecor(nom, graine, cle) {           // le décor 3D seul : les personnages sont dessinés par-dessus en 2D
+    if (scene === cle) return;
+    K.monte(nom, [], graine, [0, XM]); K.faitCarte(null); cache3d(); scene = cle;
+  }
+  function marionnette(qui, x, z, o) {             // dessine une personnalité debout en (x, z) ; renvoie le haut de sa tête
+    const C = CAST[qui]; if (!C) return null;
+    const t = o.t, ph = C.phase, hw = HW * (C.taille || 1);
+    const a = K.ecran(v3(x, y0(), z)), b = K.ecran(v3(x, y0() + hw, z)), hp = a.y - b.y;
+    const q = { x: a.x, y: a.y - (o.saut || 0) * hp / hw, h: hp, flip: o.flip ?? 1, ombre: 1 - Math.min(.6, o.saut || 0), expr: "base" };
+    q.sy = 1 + .012 * Math.sin(t * 3 + ph); q.sx = 1 - .008 * Math.sin(t * 3 + ph);
+    q.rot = .018 * Math.sin(t * 1.3 + ph) + (o.rot || 0); q.tete = .035 * Math.sin(t * 1.7 + ph) + (o.tete || 0); q.teteY = 0;
+    if (o.ecrase) { q.sy *= 1 - o.ecrase; q.sx *= 1 + o.ecrase * .8; }
+    if (o.parle) {                                 // elle parle : bouche ouverte/fermée et tête qui hoche
+      q.expr = Math.sin(t * 22 + ph) + Math.sin(t * 13.7) > .2 ? "bouche" : "base";
+      q.tete += .05 * Math.sin(t * 9 + ph); q.teteY = -.006 * hp * Math.abs(Math.sin(t * 11 + ph));
+    } else if (o.expr) q.expr = o.expr;
+    else if ((t + ph) % 3.3 < .1) q.expr = "yeux";
+    if (o.joie) { const j = Math.abs(Math.sin(t * 9 + ph)); q.y -= j * .045 * hp; q.sy *= 1 + .03 * j; }
+    if (o.secoue) q.x += Math.sin(t * 61) * o.secoue * hp * .012;
+    MARIO.dessine(g, C.pup, q);
+    return MARIO.haut(C.pup, q);
+  }
+  function entreeMario(mouv, u) {                  // l'entrée du porteur : glisse, saute ou tourne sur lui-même
+    if (mouv === "defile") { const q = eOut(prog(u, .1, .9)); return { x: lerp(-2.6, 0, q), rot: -.14 * (1 - q) * Math.sin(u * 14), saut: .08 * Math.abs(Math.sin(u * 14)) * (1 - q) }; }
+    if (mouv === "saut") { const q = prog(u, .05, .75), atterrit = prog(u, .75, 1.05); return { saut: q < 1 ? 1.6 * (1 - q * q) : 0, ecrase: atterrit > 0 && atterrit < 1 ? .16 * Math.sin(PI * atterrit) : 0, expr: q < 1 ? "surpris" : undefined }; }
+    const q = prog(u, .15, 1.0);                   // tour
+    return { flip: Math.cos(2 * PI * eInOut(q)) || .01, saut: .12 * Math.sin(PI * q), joie: q >= 1 && u < 1.4 };
+  }
+  function carteTenue(S0, x, z, cote, p, t, taille) {  // la photo du produit, brandie à côté de la personnalité
+    if (p <= 0) return null;
+    const px = x + cote * .66, py = y0() + .95, c = K.ecran(v3(px, py, z + .15)), b = K.ecran(v3(px, py + taille, z + .15));
+    const w = (c.y - b.y) * eBack(p);
+    carte(S0.img, c.x, c.y, w, w, -5 * cote + 3 * Math.sin(t * 2.3));
+    return { x: c.x, y: c.y, w };
+  }
+  function voile2d(a) { if (a > 0) { g.fillStyle = `rgba(16,8,24,${a})`; g.fillRect(0, 0, W, H); } }
+  function accrocheMario(t, sx, sy) {
+    fondDecor("studio", 77, "duoM");
+    // les deux côte à côte, en pied, les pieds en bas de l'écran (seul : au milieu)
+    const z = eOut(prog(t, 0, .5)), cx = XM / 2, solo = !CAST.lui, ec = solo ? 0 : .4, haut = lerp(2.75, 3.05, z);
+    K.focus(v3(cx, 0, 0)); K.vue(v3(cx, y0() + .9, 0), haut, 1885 - .9 * H / haut, v3(lerp(.18, .04, z), .1, 1), 32, sx, sy);
+    K.rendre(t);
+    const saut = k => .1 * Math.abs(Math.sin(t * 7 + k)) * (1 - prog(t, 1.0, 1.4));
+    const aL = marionnette("lui", cx + ec, -.1, { t, saut: saut(1), expr: t < 1.2 || t >= 2.3 ? "surpris" : undefined, joie: t >= 1.2 && t < 2.3 });
+    const aE = marionnette("elle", cx - ec, 0, { t, saut: saut(0), expr: t < 1.2 ? "surpris" : undefined, joie: t >= 1.2 && t < 2.3, parle: t >= 2.45 });
+    // les noms au-dessus des têtes, le temps que les photos arrivent
+    const pn = prog(t, .25, .45) * (1 - prog(t, 1.0, 1.15));
+    for (const [qui, a] of [["elle", aE], ["lui", aL]]) if (a && CAST[qui] && CAST[qui].nom) {
+      police(58 * .9, "Bangers"); const lw = g.measureText(CAST[qui].nom.toUpperCase()).width + 99;
+      etiquette2d(Math.max(20, Math.min(W - 20 - lw, a.x - lw / 2)), a.y - 55, CAST[qui].nom.toUpperCase(), pn, .9);
+    }
+    return aE;
+  }
+  function segmentMario(k, u, t) {
+    const S0 = PS[k], solo = !CAST.lui, porte = S0.qui, autreQ = autre(porte);
+    fondDecor(S0.decor, S0.graine, "m" + k);
+    // le porteur au centre, l'autre à droite un peu en retrait ; chacun parle à son tour
+    const m = (B.act - B.quest) * .5, xw = 0, xa = XM, xc = solo ? .3 : XM / 2;   // xc : le centre des plans larges
+    let cam, oW = { t }, oA = { t, rot: -.04 }, cote = 1, pCarte = prog(u, .55, .85), tCarte = .5;
+    if (u < B.reac) {
+      Object.assign(oW, entreeMario(S0.mouv, u));
+      const zz = eOut(prog(u, 0, B.reac));
+      cam = [v3(.35, y0() + .95, 0), lerp(3.2, 2.85, zz), 1170, v3(lerp(.3, .12, zz), .12, 1), 32];
+    } else if (u < B.gp) {
+      const lt = u - B.reac;                        // la réaction (seul : la personnalité réagit elle-même)
+      const r = { t, parle: lt < .75, expr: lt >= .75 ? (S0.reacGeste[0] === "surpris" ? "surpris" : undefined) : undefined, joie: lt >= .75 && S0.reacGeste[0] !== "surpris", secoue: S0.reacGeste[0] === "surpris" && lt < 1 ? 1 : 0 };
+      if (solo) oW = r; else oA = { ...r, rot: -.04 };
+      cam = solo ? [v3(xw + .05, y0() + 1.25, 0), lerp(2.0, 1.85, eOut(prog(lt, 0, 1.3))), 1080, v3(.25, .05, 1), 30]
+        : [v3(xa - .05, y0() + 1.25, -.1), lerp(2.0, 1.85, eOut(prog(lt, 0, 1.3))), 1080, v3(-.25, .05, 1), 30];
+    } else if (u < B.quest) {
+      const lt = u - B.gp;                          // gros plan : la personnalité et le produit
+      oW = { t, tete: .05 * Math.sin(lt * 3) }; tCarte = lerp(.5, .62, eOut(prog(lt, 0, .4)));
+      cam = [v3(.33, y0() + 1.1, 0), lerp(2.0, 1.75, eOut(prog(lt, 0, 1.3))), 1150, v3(.2, .05, 1), 30];
+    } else if (u < B.act) {
+      const lt = u - B.quest, zz = eInOut(prog(lt, m - .1, m + .2));
+      oA = { t, parle: lt < m }; oW = { t, parle: lt >= m && lt < m + .6, expr: lt >= m + .6 ? "base" : undefined };
+      cam = [v3(lerp(xc, .3, zz), y0() + lerp(1.0, 1.15, zz), 0), lerp(3.0, 2.1, zz), 1150, v3(lerp(0, .12, zz), .08, 1), 32];
+    } else if (u < B.prix) {
+      const lt = u - B.act;
+      oW = { t, joie: true }; oA = { t, expr: "surpris", secoue: lt < .4 ? 1 : 0 };
+      cam = [v3(.35, y0() + 1.0, 0), 2.6, 1150, v3(.12, .08, 1), 32];
+    } else {
+      const lt = u - B.lien, av = eOut(prog(lt, 0, .45));     // le suivant s'avance vers nous
+      const qui = S0.parleLien;
+      if (qui === porte) oW = { t, parle: lt < .7, joie: lt >= .7 }; else oA = { t, parle: lt < .7, joie: lt >= .7 };
+      oW.z = qui === porte ? .6 * av : 0; oA.z = qui !== porte ? .6 * av : 0;
+      const x = qui === porte ? xw : xa;
+      cam = [v3(lerp(xc, x, av), y0() + lerp(1.0, 1.2, av), 0), lerp(3.0, 2.2, av), 1150, v3(0, .08, 1), 32];
+      pCarte = 1 - prog(lt, 0, .25);
+    }
+    K.focus(v3(cam[0].x, 0, 0)); K.vue(...cam); K.rendre(t);
+    let aA = null, aW;
+    if (!solo) aA = marionnette(autreQ, xa, -.15 + (oA.z || 0), oA);
+    aW = marionnette(porte, xw + (oW.x || 0), oW.z || 0, oW);
+    const tenue = carteTenue(S0, xw + (oW.x || 0), oW.z || 0, cote, u < B.act ? pCarte : 1, t, tCarte);
+    if (u >= B.act && u < B.prix) {               // la vraie photo vient remplir l'écran
+      const lt = u - B.act, dur = B.prix - B.act, q = eInOut(prog(lt, .1, dur * .8)), lancer = S0.variante === "lancer";
+      const d0 = tenue || { x: W / 2, y: H / 2, w: 300 };
+      voile2d(.6 * eOut(prog(lt, 0, dur * .6)));
+      carte(S0.img, lerp(d0.x, CARTE.x, q), lerp(d0.y, CARTE.y, q) - (lancer ? 320 * Math.sin(PI * q) : 0), lerp(d0.w, CARTE.w, q), lerp(d0.w, CARTE.h, q), lancer ? (1 - q) * 720 : (1 - q) * -8);
+      if (!lancer && lt < .6) etincelles(d0.x, d0.y, 300, lt);
+      if (lt > dur * .8) flash(.6 * (1 - prog(lt, dur * .8, dur * .8 + .15)));
+    }
+    // textes par-dessus
+    if (u < B.reac - .05 || (u >= B.gp && u < B.quest - .05)) {
+      const p = u < B.reac ? prog(u, .45, .75) : prog(u, B.gp, B.gp + .25), p2 = u < B.reac ? prog(u, .6, .9) : prog(u, B.gp + .1, B.gp + .35);
+      ruban(S0.nom.toUpperCase(), 64, 330, 80, "#fff", ST.encre, p, -3, 860);
+      if (S0.marque) ruban(S0.marque, 64, 440, 58, ST.jaune, ST.encre, p2, -3, 700);
+    }
+    bulle(S0.reac, solo ? aW : aA, B.reac + .05, B.gp - .05, u, solo ? 1 : -1, 300);
+    bulle(S0.quest, aA, B.quest + .02, B.quest + m + .05, u, -1, 300);
+    bulle(S0.rep, aW, B.quest + m, B.act - .02, u, 1, 300);
+    if (u >= B.lien) bulle(S0.lien, S0.parleLien === porte ? aW : aA, B.lien + .05, SEG - .3, u, S0.parleLien === porte ? 1 : -1, 300);
+    if (Math.abs(u - B.gp) < .07 || Math.abs(u - B.reac) < .06) flash(.35 * (1 - Math.min(Math.abs(u - B.gp), Math.abs(u - B.reac)) / .07));
+  }
+  function finMario(lt, t) {
+    fondDecor("studio", 77, "duoM");
+    // plus petits qu'au début : les textes de fin occupent le haut de l'écran
+    const u = eOut(prog(lt, 0, 2.5)), cx = XM / 2, ec = CAST.lui ? .42 : 0, haut = lerp(3.95, 3.65, u);
+    K.focus(v3(cx, 0, 0)); K.vue(v3(cx, y0() + .9, 0), haut, 1895 - .9 * H / haut, v3(lerp(-.2, -.06, u), .1, 1), 32);
+    K.rendre(t);
+    marionnette("lui", cx + ec, -.1, { t, joie: true });
+    marionnette("elle", cx - ec, 0, { t, joie: lt < 2.2, expr: lt >= 2.2 ? "base" : undefined });
   }
 
   /* ------------------------------------------------------------ image n° t */
@@ -435,18 +589,18 @@ const COMPIL = (() => {
     let k = 0; INFO.lignes.forEach(mots => mots.forEach(() => { c.push([k * .13, "pop", .4, 700 + k * 60]); k++; }));
     c.push([.0, "boom", .9], [.02, "caisseLegere", .16]);
     PS.forEach((_, i) => c.push([1.15 + i * .12, "pop", .35, 500 + i * 90]));
-    c.push([2.2, "swish", .3], [2.45, "voix", .16, .9, DUO.elle.voix]);
+    c.push([2.2, "swish", .3], [2.45, "voix", .16, .9, voix("elle")]);
     for (let i = 0; i <= N; i++) {
       const tc = ACC + i * SEG;
       c.push([tc - .42, "rideau", .38], [tc, "boom", .55], [tc + .02, "pop", .35, 880], [tc + .05, "rideau", .3]);
     }
     PS.forEach((S0, k) => {
-      const a = ACC + k * SEG, q = DUO[S0.qui].voix, qa = DUO[autre(S0.qui)].voix, m = (B.act - B.quest) * .5;
+      const a = ACC + k * SEG, q = voix(S0.qui), qa = voix(autre(S0.qui)), m = (B.act - B.quest) * .5;
       if (S0.mouv === "tour") c.push([a + .2, "whoosh", .4, .7, 300, 2600], [a + 1.05, "boing", .25]);
       else if (S0.mouv === "saut") c.push([a + .38, "montee", .12, .5], [a + 1.0, "boom", .5]);
       else for (let tt = a + .3; tt < a + 1.4; tt += .45) c.push([tt, "pas", .22]);
       c.push([a + .45, "swish", .25], [a + .6, "pop", .3, 640]);
-      c.push([a + B.reac, "whoosh", .3, .25], [a + B.reac + .07, "voix", .17, .7, qa]);
+      c.push([a + B.reac, "whoosh", .3, .25], [a + B.reac + .07, "voix", .17, .7, MARIO_ON && !CAST.lui ? q : qa]);
       if (S0.reacGeste[0] === "applaudit") for (let tt = a + B.reac + .1; tt < a + B.gp - .1; tt += .19) c.push([tt, "clap", .22]);
       c.push([a + B.gp - .05, "whoosh", .35, .3], [a + B.gp + .05, "etincelle", .1]);
       c.push([a + B.quest + .03, "voix", .17, m - .1, qa], [a + B.quest + m + .02, "voix", .17, m - .15, q], [a + B.act - .25, "ding", .12]);
@@ -485,5 +639,5 @@ const COMPIL = (() => {
     piece(c, o, t, v = .25) { relie(osc(c, "sine", t, .08, 1976), env(c, t, .002, .08, v), o); relie(osc(c, "sine", t + .07, .5, 2637), env(c, t + .07, .002, .45, v), o); },
   });
 
-  return { preparer, draw, duree: () => DUREE_C, cues: () => CUES_C, info: () => INFO, PS: () => PS };
+  return { mario: () => MARIO_ON, preparer, draw, duree: () => DUREE_C, cues: () => CUES_C, info: () => INFO, PS: () => PS };
 })();

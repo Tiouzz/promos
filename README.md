@@ -65,3 +65,18 @@ python3 tools/videos.py --racine docs --sortie videos --format compil
 Sortie : `compil-AAAA-MM-JJ.mp4` (+ `compil-AAAA-MM-JJ-bruitages.mp4`). Les 1 850 images sont découpées en morceaux
 rendus en même temps (`--paralleles`), puis recollés sans réencodage : environ 4 min 30 s sur une machine à 4 cœurs.
 Aperçu dans un navigateur : `anim.html?demo&compil`.
+
+### Compil présentée par des personnalités (`--casting`)
+À la place du duo signature, la compil peut être présentée par une ou deux personnalités fournies en images
+(dossier `casting/`, mode d'emploi et prompt dans [`casting/LISEZMOI.md`](casting/LISEZMOI.md)). Les images sont animées
+telles quelles, en 2D par-dessus les décors 3D : fond enlevé automatiquement, tête découpée au cou qui hoche et
+s'incline, bouche qui s'ouvre quand elle parle, clignements des yeux, respiration, entrées en sautant, en glissant
+ou en tournant, photo du produit brandie à côté d'elle, bulles avec ses répliques.
+
+```
+python3 tools/videos.py --racine docs --sortie videos --format compil --casting auto
+```
+- `auto` (par défaut) : les personnalités prévues cette semaine dans `casting/semaines.json`, sinon deux par semaine à tour de rôle ;
+  sans aucun dossier, le duo signature ;
+- `nom1,nom2` : ces dossiers-là (par exemple `_test-boss,_test-daronne`, deux personnages de test inventés) ;
+- `aucun` : toujours le duo signature.
